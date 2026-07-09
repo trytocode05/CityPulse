@@ -42,7 +42,7 @@
   --color-tertiary: var(--tertiary);
   --color-tertiary-container: var(--tertiary-container);
   --color-success: var(--success);
-  --font-sans: 'Inter', sans-serif;
+  --font-sans: "Be Vietnam Pro", sans-serif;
 }
 
 * {
@@ -56,10 +56,23 @@ body {
 
 body {
   color: var(--foreground);
-  font-family: 'Inter', sans-serif;
+  font-family: "Be Vietnam Pro", sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   background: #000;
+}
+
+.eyebrow {
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.panel-soft {
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.04);
+  backdrop-filter: blur(14px);
 }
 
 /* Liquid Glass Effect */
@@ -138,5 +151,87 @@ select {
   100% {
     opacity: 0;
     transform: scale(1.8);
+  }
+}
+
+.city-grid-bg {
+  background:
+    linear-gradient(rgba(255, 255, 255, 0.06) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.06) 1px, transparent 1px),
+    linear-gradient(180deg, #090b10 0%, #0b1119 48%, #090b10 100%);
+  background-size: 64px 64px, 64px 64px, auto;
+}
+
+.city-hero-shell {
+  backdrop-filter: blur(24px);
+}
+
+.city-signal {
+  position: relative;
+  align-self: center;
+  justify-self: center;
+  border-radius: 999px;
+}
+
+.city-signal::before,
+.city-signal::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+
+.city-signal::before {
+  animation: city-signal-wave 3s ease-out infinite;
+}
+
+.city-signal::after {
+  animation: city-signal-wave 3s ease-out infinite 1.2s;
+}
+
+.city-signal-standard {
+  width: 14px;
+  height: 14px;
+  background: rgba(133, 173, 255, 0.95);
+  box-shadow: 0 0 28px rgba(133, 173, 255, 0.4);
+}
+
+.city-signal-standard::before,
+.city-signal-standard::after {
+  border: 1px solid rgba(133, 173, 255, 0.35);
+}
+
+.city-signal-high {
+  width: 16px;
+  height: 16px;
+  background: rgba(254, 203, 0, 0.95);
+  box-shadow: 0 0 28px rgba(254, 203, 0, 0.35);
+}
+
+.city-signal-high::before,
+.city-signal-high::after {
+  border: 1px solid rgba(254, 203, 0, 0.32);
+}
+
+.city-signal-critical {
+  width: 18px;
+  height: 18px;
+  background: rgba(255, 113, 98, 0.98);
+  box-shadow: 0 0 34px rgba(255, 113, 98, 0.4);
+}
+
+.city-signal-critical::before,
+.city-signal-critical::after {
+  border: 1px solid rgba(255, 113, 98, 0.32);
+}
+
+@keyframes city-signal-wave {
+  0% {
+    opacity: 0.9;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(3.4);
   }
 }

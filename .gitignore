@@ -1,1 +1,57 @@
+# Editors and local settings
 .vscode/
+.idea/
+*.swp
+*.swo
+
+# OS and temporary files
+.DS_Store
+Thumbs.db
+tmp/
+*.tmp
+
+# Logs and crash files
+*.log
+hs_err_pid*
+replay_pid*
+
+# Environment files
+.env
+.env.*
+!.env.example
+
+# Java / Maven
+target/
+*.class
+.mvn/
+
+# Node / Next / Expo
+node_modules/
+.next/
+out/
+dist/
+.expo/
+.expo-shared/
+coverage/
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
+
+# Build artifacts and uploads
+backend/uploads/
+models/*.pt
+
+# Local tooling cache
+tools/.citypulse-dev/
+
+# Personal notes and duplicated docs that should not go to remote by default
+CHAT_SUMMARY_*.md
+SESSION_SUMMARY_*.md
+README (2).md
+
+# Broken or accidental files
+e -Force .git

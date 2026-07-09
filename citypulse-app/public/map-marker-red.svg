@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-hidden="true">
+  <defs>
+    <filter id="shadow" x="-50%" y="-50%" width="200%" height="200%">
+      <feDropShadow dx="0" dy="4" stdDeviation="3" flood-color="#5b0b0b" flood-opacity="0.45"/>
+    </filter>
+  </defs>
+  <g filter="url(#shadow)">
+    <path
+      d="M32 4c-11.6 0-21 9.4-21 21 0 15.7 18.1 31.6 20 33.3a1.5 1.5 0 0 0 2 0C34.9 56.6 53 40.7 53 25 53 13.4 43.6 4 32 4z"
+      fill="#d72626"
+    />
+    <path
+      d="M32 10.5c-8 0-14.5 6.5-14.5 14.5 0 10.2 10.8 21.8 14.5 25.3 3.7-3.5 14.5-15.1 14.5-25.3 0-8-6.5-14.5-14.5-14.5z"
+      fill="#ef4444"
+    />
+    <circle cx="32" cy="25" r="7.5" fill="#fff5f5"/>
+    <circle cx="32" cy="25" r="4.5" fill="#fecaca"/>
+  </g>
+</svg>

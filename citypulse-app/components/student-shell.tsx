@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { ReactNode } from "react";
 import { Brand } from "@/components/brand";
+import { NotificationCenter } from "@/components/notification-center";
+import { SessionMenu } from "@/components/session-menu";
 import { primaryNav } from "@/lib/site-data";
 
 export function StudentShell({
@@ -38,15 +40,8 @@ export function StudentShell({
             })}
           </nav>
           <div className="flex items-center gap-3">
-            <div className="hidden text-right sm:block">
-              <p className="text-sm font-bold text-foreground">Citizen User</p>
-              <p className="text-[10px] uppercase tracking-[0.22em] text-text-secondary">
-                District 1
-              </p>
-            </div>
-            <div className="flex h-11 w-11 items-center justify-center rounded-full border border-outline-variant/60 bg-surface-low text-sm font-bold text-primary">
-              CU
-            </div>
+            <NotificationCenter />
+            <SessionMenu />
           </div>
         </div>
       </header>
@@ -54,7 +49,7 @@ export function StudentShell({
       <main className="mx-auto flex max-w-7xl flex-col gap-8 px-5 py-8 lg:px-8">
         <section className="flex flex-col gap-2">
           <p className="text-xs font-bold uppercase tracking-[0.3em] text-text-secondary">
-            Duplicate of City Incident Platform
+            Hệ thống báo cáo sự cố đô thị
           </p>
           <h1 className="headline text-4xl font-extrabold tracking-tight text-foreground lg:text-5xl">
             {title}

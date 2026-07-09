@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { ReactNode } from "react";
 import { Brand } from "@/components/brand";
+import { NotificationCenter } from "@/components/notification-center";
+import { SessionMenu } from "@/components/session-menu";
 import { adminNav, primaryNav } from "@/lib/site-data";
 
 export function AdminShell({
@@ -20,7 +22,7 @@ export function AdminShell({
         <div className="mb-8">
           <Brand />
           <p className="mt-3 text-xs uppercase tracking-[0.24em] text-text-secondary">
-            Operations Suite
+            Trung tâm vận hành
           </p>
         </div>
         <nav className="space-y-2">
@@ -43,7 +45,7 @@ export function AdminShell({
         </nav>
         <div className="mt-10 border-t border-outline-variant/35 pt-6">
           <p className="mb-3 text-xs font-bold uppercase tracking-[0.22em] text-text-secondary">
-            Student Views
+            Khu vực người dùng
           </p>
           <div className="space-y-2">
             {primaryNav.map((item) => (
@@ -64,15 +66,8 @@ export function AdminShell({
           <div className="mx-auto flex max-w-6xl items-center justify-between px-5 py-4 lg:px-8">
             <Brand compact />
             <div className="flex items-center gap-3">
-              <div className="hidden text-right sm:block">
-                <p className="text-sm font-bold text-foreground">Operations Lead</p>
-                <p className="text-[10px] uppercase tracking-[0.22em] text-text-secondary">
-                  City Admin
-                </p>
-              </div>
-              <div className="flex h-11 w-11 items-center justify-center rounded-full border border-outline-variant/60 bg-surface-low text-sm font-bold text-primary">
-                OL
-              </div>
+              <NotificationCenter />
+              <SessionMenu />
             </div>
           </div>
         </header>
@@ -80,7 +75,7 @@ export function AdminShell({
         <main className="mx-auto flex max-w-6xl flex-col gap-8 px-5 py-8 lg:px-8">
           <section className="flex flex-col gap-2">
             <p className="text-xs font-bold uppercase tracking-[0.3em] text-text-secondary">
-              Operations Control
+              Điều phối xử lý
             </p>
             <h1 className="headline text-4xl font-extrabold tracking-tight text-foreground">
               {title}

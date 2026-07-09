@@ -1,0 +1,767 @@
+/**
+ * File: api.ts
+ * Standardized to production level by 8-step process
+ * Date: 2026-06-07
+ * Original purpose: Typed frontend API client for the CityPulse backend
+ */
+
+export type Role = "CITIZEN" | "MODERATOR" | "OFFICIAL" | "ADMIN";
+
+export type ApiIncidentStatus =
+  | "REPORTED"
+  | "CONFIRMED"
+  | "IN_PROGRESS"
+  | "RESOLVED"
+  | "REJECTED";
+
+export type UiIncidentStatus =
+  | "reported"
+  | "confirmed"
+  | "in_progress"
+  | "resolved"
+  | "rejected";
+
+export type Severity = "LOW" | "MEDIUM" | "HIGH" | "CRITICAL";
+
+export type DashboardStats = {
+  totalIncidents: number;
+  reported: number;
+  confirmed: number;
+  inProgress: number;
+  resolved: number;
+  rejected: number;
+};
+
+export type DailyTrend = {
+  day: string;
+  total: number;
+};
+
+export type DistrictBreakdown = {
+  district: string;
+  total: number;
+};
+
+export type AuthSession = {
+  token: string;
+  userId: string;
+  fullName: string;
+  email: string;
+  role: Role;
+};
+
+type IncidentResponse = {
+  id: string;
+  title: string;
+  description: string;
+  category: string;
+  severity: Severity;
+  status: ApiIncidentStatus;
+  district: string;
+  address: string;
+  latitude: number;
+  longitude: number;
+  createdAt: string;
+  reporterId: string;
+  reporterName: string;
+  images?: IncidentImage[];
+  votes: number;
+  comments: number;
+};
+
+export type Incident = {
+  id: string;
+  title: string;
+  description: string;
+  category: string;
+  severity: Severity;
+  status: UiIncidentStatus;
+  district: string;
+  address: string;
+  latitude: number;
+  longitude: number;
+  createdAt: string;
+  reporterId: string;
+  reporterName: string;
+  images: IncidentImage[];
+  votes: number;
+  comments: number;
+};
+
+export type IncidentImage = {
+  id: string;
+  imageUrl: string;
+  originalFilename: string | null;
+  contentType: string | null;
+  sizeBytes: number;
+  aiCategory: string | null;
+  aiSeverity: Severity | null;
+  aiConfidence: number | null;
+  displayOrder: number;
+  createdAt: string;
+};
+
+export type Comment = {
+  id: string;
+  authorId: string;
+  authorName: string;
+  authorAvatarUrl: string | null;
+  parentCommentId: string | null;
+  body: string | null;
+  createdAt: string;
+  attachments: CommentAttachment[];
+  reactions: CommentReactionSummary[];
+};
+
+export type CommentAttachmentType = "IMAGE" | "ICON";
+
+export type CommentAttachment = {
+  id: string;
+  type: CommentAttachmentType;
+  mediaUrl: string | null;
+  icon: string | null;
+  originalFilename: string | null;
+  contentType: string | null;
+  sizeBytes: number;
+};
+
+export type CommentReactionType = "LIKE" | "LOVE" | "CARE" | "HAHA" | "WOW" | "SAD" | "ANGRY";
+
+export type CommentReactionSummary = {
+  reactionType: CommentReactionType;
+  count: number;
+  reactedByCurrentUser: boolean;
+};
+
+export type CreateCommentInput = {
+  body?: string;
+  parentCommentId?: string | null;
+  icon?: string | null;
+  images?: File[];
+};
+
+type CommentResponse = Omit<Comment, "attachments" | "reactions"> & {
+  attachments?: CommentAttachment[] | null;
+  reactions?: CommentReactionSummary[] | null;
+};
+
+export type StatusHistoryEntry = {
+  id: string;
+  oldStatus: UiIncidentStatus | null;
+  newStatus: UiIncidentStatus;
+  note: string | null;
+  createdAt: string;
+  changedById: string | null;
+  changedByName: string | null;
+};
+
+export type VoteResult = {
+  votes: number;
+  status: UiIncidentStatus;
+};
+
+export type NotificationType =
+  | "INCIDENT_CREATED"
+  | "INCIDENT_COMMENTED"
+  | "INCIDENT_VOTED"
+  | "INCIDENT_CONFIRMED"
+  | "INCIDENT_STATUS_CHANGED"
+  | "INCIDENT_ASSIGNED";
+
+export type NotificationItem = {
+  id: string;
+  incidentId: string | null;
+  type: NotificationType;
+  title: string;
+  message: string;
+  read: boolean;
+  readAt: string | null;
+  createdAt: string;
+};
+
+export type NotificationSummary = {
+  unreadCount: number;
+};
+
+export type UpdateIncidentStatusInput = {
+  status: ApiIncidentStatus;
+};
+
+export type AiDetection = {
+  label: string;
+  category: string;
+  severity: Severity;
+  confidence: number;
+  box: {
+    x1: number;
+    y1: number;
+    x2: number;
+    y2: number;
+  };
+};
+
+export type AiDetectionResponse = {
+  category: string;
+  severity: Severity;
+  confidence: number;
+  summary: string;
+  detections: AiDetection[];
+};
+
+export type RegisterInput = {
+  fullName: string;
+  email: string;
+  password: string;
+};
+
+export type LoginInput = {
+  email: string;
+  password: string;
+};
+
+export type SocialLoginInput = {
+  provider: "GOOGLE" | "FACEBOOK";
+  accessToken: string;
+};
+
+export type CreateIncidentInput = {
+  title: string;
+  description: string;
+  category: string;
+  severity: Severity;
+  district: string;
+  address: string;
+  latitude: number;
+  longitude: number;
+  images?: File[];
+  aiCategory?: string | null;
+  aiSeverity?: Severity | null;
+  aiConfidence?: number | null;
+};
+
+export type AddressSearchInput = {
+  query: string;
+  district?: string;
+  latitude?: number | null;
+  longitude?: number | null;
+  limit?: number;
+};
+
+export type AddressSuggestion = {
+  placeId: string;
+  displayName: string;
+  district: string;
+  latitude: number;
+  longitude: number;
+  matchedQuery: string;
+};
+
+export type ReverseGeocodingResult = {
+  displayName: string;
+  district: string;
+  latitude: number;
+  longitude: number;
+};
+
+export class ApiError extends Error {
+  readonly status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+  }
+}
+
+type RequestOptions = {
+  method?: "GET" | "POST" | "PATCH";
+  body?: BodyInit | null;
+  headers?: HeadersInit;
+  token?: string | null;
+};
+
+const DEFAULT_API_BASE_URL = "http://localhost:8080";
+const AUTH_STORAGE_KEY = "citypulse_auth";
+
+export function getApiBaseUrl(): string {
+  const value = process.env.NEXT_PUBLIC_API_BASE_URL?.trim();
+  return value && value.length > 0 ? value.replace(/\/$/, "") : DEFAULT_API_BASE_URL;
+}
+
+export function getMediaUrl(path: string): string {
+  if (path.startsWith("http://") || path.startsWith("https://")) {
+    return path;
+  }
+  return `${getApiBaseUrl()}${path.startsWith("/") ? path : `/${path}`}`;
+}
+
+async function requestJson<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  const { method = "GET", body = null, headers = {}, token = null } = options;
+  const requestHeaders = new Headers(headers);
+
+  if (!requestHeaders.has("Content-Type") && body && !(body instanceof FormData)) {
+    requestHeaders.set("Content-Type", "application/json");
+  }
+  if (token) {
+    requestHeaders.set("Authorization", `Bearer ${token}`);
+  }
+
+  const response = await fetch(`${getApiBaseUrl()}${path}`, {
+    method,
+    body,
+    headers: requestHeaders,
+    cache: "no-store",
+  });
+
+  if (!response.ok) {
+    const message = await parseErrorMessage(response);
+    throw new ApiError(message, response.status);
+  }
+
+  return (await response.json()) as T;
+}
+
+async function parseErrorMessage(response: Response): Promise<string> {
+  try {
+    const payload = (await response.json()) as { message?: string };
+    return payload.message?.trim() || `Request failed with status ${response.status}`;
+  } catch {
+    return `Request failed with status ${response.status}`;
+  }
+}
+
+function toUiIncidentStatus(status: ApiIncidentStatus): UiIncidentStatus {
+  return status.toLowerCase() as UiIncidentStatus;
+}
+
+function normalizeIncident(response: IncidentResponse): Incident {
+  return {
+    ...response,
+    status: toUiIncidentStatus(response.status),
+    images: response.images ?? [],
+  };
+}
+
+function normalizeComment(comment: CommentResponse): Comment {
+  return {
+    ...comment,
+    attachments: comment.attachments ?? [],
+    reactions: comment.reactions ?? [],
+  };
+}
+
+function normalizeStatusHistoryEntry(
+  entry: Omit<StatusHistoryEntry, "oldStatus" | "newStatus"> & {
+    oldStatus: ApiIncidentStatus | null;
+    newStatus: ApiIncidentStatus;
+  },
+): StatusHistoryEntry {
+  return {
+    ...entry,
+    oldStatus: entry.oldStatus ? toUiIncidentStatus(entry.oldStatus) : null,
+    newStatus: toUiIncidentStatus(entry.newStatus),
+  };
+}
+
+function normalizeSession(session: AuthSession): AuthSession {
+  return {
+    token: session.token,
+    userId: session.userId,
+    fullName: session.fullName.trim(),
+    email: session.email.trim().toLowerCase(),
+    role: session.role,
+  };
+}
+
+/**
+ * Fetches dashboard summary statistics for operations users.
+ */
+export function getDashboardStats(token?: string | null): Promise<DashboardStats> {
+  return requestJson<DashboardStats>("/api/dashboard/stats", { token });
+}
+
+/**
+ * Fetches daily incident trend points.
+ */
+export async function getDashboardTrends(token?: string | null): Promise<DailyTrend[]> {
+  const response = await requestJson<Array<{ day: string; total: number }>>("/api/dashboard/trends", {
+    token,
+  });
+  return response.map((item) => ({
+    day: item.day,
+    total: item.total,
+  }));
+}
+
+/**
+ * Fetches top district breakdown for dashboard highlights.
+ */
+export function getDashboardAreas(token?: string | null): Promise<DistrictBreakdown[]> {
+  return requestJson<DistrictBreakdown[]>("/api/dashboard/areas", { token });
+}
+
+/**
+ * Registers a new CityPulse account and returns a session payload.
+ */
+export async function register(input: RegisterInput): Promise<AuthSession> {
+  const response = await requestJson<AuthSession>("/api/auth/register", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+  return normalizeSession(response);
+}
+
+/**
+ * Signs in an existing user and returns a session payload.
+ */
+export async function login(input: LoginInput): Promise<AuthSession> {
+  const response = await requestJson<AuthSession>("/api/auth/login", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+  return normalizeSession(response);
+}
+
+/**
+ * Signs in with a social provider token and returns a session payload.
+ */
+export async function loginWithSocial(input: SocialLoginInput): Promise<AuthSession> {
+  const response = await requestJson<AuthSession>("/api/auth/social", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+  return normalizeSession(response);
+}
+
+/**
+ * Fetches the authenticated user session details.
+ */
+export async function getCurrentSession(token?: string | null): Promise<AuthSession> {
+  const response = await requestJson<AuthSession>("/api/auth/me", { token });
+  return normalizeSession(response);
+}
+
+/**
+ * Returns the current user's incidents.
+ */
+export async function getMyIncidents(token: string): Promise<Incident[]> {
+  const response = await requestJson<IncidentResponse[]>("/api/incidents/mine", { token });
+  return response.map(normalizeIncident);
+}
+
+/**
+ * Returns a public list of incidents, optionally filtered.
+ */
+export async function getIncidents(filters?: {
+  status?: ApiIncidentStatus;
+  district?: string;
+}): Promise<Incident[]> {
+  const searchParams = new URLSearchParams();
+  if (filters?.status) {
+    searchParams.set("status", filters.status);
+  }
+  if (filters?.district) {
+    searchParams.set("district", filters.district);
+  }
+  const query = searchParams.size > 0 ? `?${searchParams.toString()}` : "";
+  const response = await requestJson<IncidentResponse[]>(`/api/incidents${query}`);
+  return response.map(normalizeIncident);
+}
+
+/**
+ * Returns a single incident by identifier.
+ */
+export async function getIncident(id: string): Promise<Incident> {
+  const response = await requestJson<IncidentResponse>(`/api/incidents/${id}`);
+  return normalizeIncident(response);
+}
+
+/**
+ * Returns comments for an incident.
+ */
+export function getIncidentComments(id: string, token?: string | null): Promise<Comment[]> {
+  return requestJson<CommentResponse[]>(`/api/incidents/${id}/comments`, { token }).then((comments) =>
+    comments.map(normalizeComment),
+  );
+}
+
+/**
+ * Returns status history entries for an incident.
+ */
+export function getIncidentHistory(id: string): Promise<StatusHistoryEntry[]> {
+  return requestJson<
+    Array<
+      Omit<StatusHistoryEntry, "oldStatus" | "newStatus"> & {
+        oldStatus: ApiIncidentStatus | null;
+        newStatus: ApiIncidentStatus;
+      }
+    >
+  >(`/api/incidents/${id}/history`).then((entries) => entries.map(normalizeStatusHistoryEntry));
+}
+
+/**
+ * Casts a vote for the specified incident.
+ */
+export async function voteForIncident(id: string, token: string): Promise<VoteResult> {
+  const response = await requestJson<{ votes: number; status: ApiIncidentStatus }>(
+    `/api/incidents/${id}/votes`,
+    {
+      method: "POST",
+      token,
+    },
+  );
+  return {
+    votes: response.votes,
+    status: toUiIncidentStatus(response.status),
+  };
+}
+
+/**
+ * Creates a new comment for an incident.
+ */
+export function createIncidentComment(id: string, input: CreateCommentInput, token: string): Promise<Comment> {
+  const form = new FormData();
+
+  if (input.body?.trim()) {
+    form.set("body", input.body.trim());
+  }
+  if (input.parentCommentId) {
+    form.set("parentCommentId", input.parentCommentId);
+  }
+  if (input.icon?.trim()) {
+    form.set("icon", input.icon.trim());
+  }
+  input.images?.forEach((image) => form.append("images", image));
+
+  return requestJson<CommentResponse>(`/api/incidents/${id}/comments`, {
+    method: "POST",
+    token,
+    body: form,
+  }).then(normalizeComment);
+}
+
+export function setCommentReaction(
+  incidentId: string,
+  commentId: string,
+  reactionType: CommentReactionType,
+  token: string,
+): Promise<CommentReactionSummary[]> {
+  return requestJson<CommentReactionSummary[]>(`/api/incidents/${incidentId}/comments/${commentId}/reactions`, {
+    method: "POST",
+    token,
+    body: JSON.stringify({ reactionType }),
+  });
+}
+
+/**
+ * Creates a new incident report.
+ */
+export async function createIncident(input: CreateIncidentInput, token: string): Promise<Incident> {
+  if (input.images && input.images.length > 0) {
+    const form = new FormData();
+    form.set("title", input.title);
+    form.set("description", input.description);
+    form.set("category", input.category);
+    form.set("severity", input.severity);
+    form.set("district", input.district);
+    form.set("address", input.address);
+    form.set("latitude", String(input.latitude));
+    form.set("longitude", String(input.longitude));
+
+    if (input.aiCategory) {
+      form.set("aiCategory", input.aiCategory);
+    }
+    if (input.aiSeverity) {
+      form.set("aiSeverity", input.aiSeverity);
+    }
+    if (input.aiConfidence !== null && input.aiConfidence !== undefined) {
+      form.set("aiConfidence", String(input.aiConfidence));
+    }
+
+    input.images.forEach((image) => form.append("images", image));
+
+    const response = await requestJson<IncidentResponse>("/api/incidents", {
+      method: "POST",
+      token,
+      body: form,
+    });
+    return normalizeIncident(response);
+  }
+
+  const response = await requestJson<IncidentResponse>("/api/incidents", {
+    method: "POST",
+    token,
+    body: JSON.stringify({
+      title: input.title,
+      description: input.description,
+      category: input.category,
+      severity: input.severity,
+      district: input.district,
+      address: input.address,
+      latitude: input.latitude,
+      longitude: input.longitude,
+    }),
+  });
+  return normalizeIncident(response);
+}
+
+/**
+ * Updates the lifecycle status of an incident for operations users.
+ */
+export async function updateIncidentStatus(
+  id: string,
+  input: UpdateIncidentStatusInput,
+  token: string,
+): Promise<Incident> {
+  const response = await requestJson<IncidentResponse>(`/api/incidents/${id}/status`, {
+    method: "PATCH",
+    token,
+    body: JSON.stringify(input),
+  });
+  return normalizeIncident(response);
+}
+
+/**
+ * Sends an uploaded image to the Java backend, which forwards it to the YOLO service.
+ */
+export function detectIncidentImage(image: File, token: string): Promise<AiDetectionResponse> {
+  const form = new FormData();
+  form.set("image", image);
+  return requestJson<AiDetectionResponse>("/api/ai/detect", {
+    method: "POST",
+    token,
+    body: form,
+  });
+}
+
+export function searchAddressSuggestions(input: AddressSearchInput): Promise<AddressSuggestion[]> {
+  const searchParams = new URLSearchParams({
+    q: input.query.trim(),
+  });
+
+  if (input.district?.trim()) {
+    searchParams.set("district", input.district.trim());
+  }
+  if (input.latitude !== null && input.latitude !== undefined) {
+    searchParams.set("latitude", String(input.latitude));
+  }
+  if (input.longitude !== null && input.longitude !== undefined) {
+    searchParams.set("longitude", String(input.longitude));
+  }
+  if (input.limit) {
+    searchParams.set("limit", String(input.limit));
+  }
+
+  return requestJson<AddressSuggestion[]>(`/api/geocoding/search?${searchParams.toString()}`);
+}
+
+export function reverseGeocode(latitude: number, longitude: number): Promise<ReverseGeocodingResult> {
+  const searchParams = new URLSearchParams({
+    latitude: String(latitude),
+    longitude: String(longitude),
+  });
+  return requestJson<ReverseGeocodingResult>(`/api/geocoding/reverse?${searchParams.toString()}`);
+}
+
+export function getNotifications(token: string, limit = 20): Promise<NotificationItem[]> {
+  return requestJson<NotificationItem[]>(`/api/notifications?limit=${limit}`, { token });
+}
+
+export function getNotificationSummary(token: string): Promise<NotificationSummary> {
+  return requestJson<NotificationSummary>("/api/notifications/summary", { token });
+}
+
+export function markNotificationRead(id: string, token: string): Promise<NotificationItem> {
+  return requestJson<NotificationItem>(`/api/notifications/${id}/read`, {
+    method: "PATCH",
+    token,
+  });
+}
+
+export function subscribeIncidentEvents(
+  onIncidentChanged: (incident: Incident) => void,
+  onError?: (error: Event) => void,
+): EventSource {
+  const source = new EventSource(`${getApiBaseUrl()}/api/realtime/incidents`);
+
+  source.addEventListener("incident.changed", (event) => {
+    const payload = JSON.parse((event as MessageEvent<string>).data) as IncidentResponse;
+    onIncidentChanged(normalizeIncident(payload));
+  });
+
+  if (onError) {
+    source.onerror = onError;
+  }
+
+  return source;
+}
+
+/**
+ * Returns the stored session, if any. Safe on the server.
+ */
+export function readAuthSession(): AuthSession | null {
+  if (typeof window === "undefined") {
+    return null;
+  }
+
+  const raw = window.localStorage.getItem(AUTH_STORAGE_KEY);
+  if (!raw) {
+    return null;
+  }
+
+  try {
+    const parsed = JSON.parse(raw) as AuthSession;
+    return normalizeSession(parsed);
+  } catch {
+    window.localStorage.removeItem(AUTH_STORAGE_KEY);
+    return null;
+  }
+}
+
+/**
+ * Returns a browser token if present. Safe on the server.
+ */
+export function readAuthToken(): string | null {
+  return readAuthSession()?.token ?? null;
+}
+
+/**
+ * Persists the authenticated session in browser storage.
+ */
+export function writeAuthSession(session: AuthSession): void {
+  if (typeof window === "undefined") {
+    return;
+  }
+  window.localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(normalizeSession(session)));
+}
+
+/**
+ * Persists a browser token for follow-up requests.
+ */
+export function writeAuthToken(token: string): void {
+  const current = readAuthSession();
+  if (current) {
+    writeAuthSession({ ...current, token });
+  } else if (typeof window !== "undefined") {
+    window.localStorage.setItem(
+      AUTH_STORAGE_KEY,
+      JSON.stringify({
+        token,
+        userId: "",
+        fullName: "",
+        email: "",
+        role: "CITIZEN" as Role,
+      }),
+    );
+  }
+}
+
+/**
+ * Clears the stored browser session.
+ */
+export function clearAuthSession(): void {
+  if (typeof window === "undefined") {
+    return;
+  }
+  window.localStorage.removeItem(AUTH_STORAGE_KEY);
+}

@@ -1,0 +1,10 @@
+package com.citypulse.notifications;
+
+public enum NotificationType {
+  INCIDENT_CREATED,
+  INCIDENT_COMMENTED,
+  INCIDENT_VOTED,
+  INCIDENT_CONFIRMED,
+  INCIDENT_STATUS_CHANGED,
+  INCIDENT_ASSIGNED
+}

@@ -1,15 +1,16 @@
 import type { Metadata } from "next";
-import { Inter } from "next/font/google";
+import { Be_Vietnam_Pro } from "next/font/google";
 import "./globals.css";
 
-const inter = Inter({
-  subsets: ["latin"],
-  weight: ["300", "400", "500", "600"],
+const beVietnamPro = Be_Vietnam_Pro({
+  subsets: ["latin", "vietnamese"],
+  weight: ["400", "500", "600", "700", "800"],
 });
 
 export const metadata: Metadata = {
-  title: "CityPulse | Duplicate of City Incident Platform",
-  description: "Civic incident reporting and response UI inspired by Stitch design output.",
+  title: "CityPulse | Nền tảng báo cáo sự cố đô thị",
+  description:
+    "Báo cáo, theo dõi và phối hợp xử lý sự cố đô thị trên một bản đồ chung dành cho người dân và đội vận hành.",
 };
 
 export default function RootLayout({
@@ -18,8 +19,8 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className="h-full scroll-smooth">
-      <body className={`${inter.className} min-h-full`}>{children}</body>
+    <html lang="vi" className="h-full scroll-smooth" data-scroll-behavior="smooth">
+      <body className={`${beVietnamPro.className} min-h-full bg-black text-white`}>{children}</body>
     </html>
   );
 }

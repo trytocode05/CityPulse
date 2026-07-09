@@ -1,0 +1,32 @@
+{
+  "expo": {
+    "name": "CityPulse",
+    "slug": "citypulse-mobile",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "assetBundlePatterns": [
+      "**/*"
+    ],
+    "android": {
+      "package": "com.citypulse.mobile",
+      "permissions": [
+        "CAMERA",
+        "ACCESS_FINE_LOCATION",
+        "ACCESS_COARSE_LOCATION"
+      ]
+    },
+    "ios": {
+      "bundleIdentifier": "com.citypulse.mobile",
+      "infoPlist": {
+        "NSCameraUsageDescription": "CityPulse uses the camera so you can capture incident evidence for AI detection.",
+        "NSLocationWhenInUseUsageDescription": "CityPulse uses your location to attach accurate incident coordinates."
+      }
+    },
+    "plugins": [
+      "expo-image-picker",
+      "expo-location",
+      "expo-secure-store"
+    ]
+  }
+}

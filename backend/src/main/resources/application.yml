@@ -1,0 +1,50 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: citypulse-backend
+  datasource:
+    url: ${DATABASE_URL:jdbc:postgresql://127.0.0.1:5432/citypulse}
+    username: ${DATABASE_USERNAME:citypulse}
+    password: ${DATABASE_PASSWORD:citypulse}
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+  flyway:
+    enabled: true
+  servlet:
+    multipart:
+      max-file-size: 16MB
+      max-request-size: 16MB
+
+app:
+  cors:
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:3000,http://127.0.0.1:3000,http://localhost:3001,http://127.0.0.1:3001}
+  jwt:
+    secret: ${JWT_SECRET:change-this-development-secret-change-this-development-secret}
+    expiration-minutes: ${JWT_EXPIRATION_MINUTES:1440}
+  rate-limit:
+    enabled: ${RATE_LIMIT_ENABLED:true}
+    requests-per-window: ${RATE_LIMIT_REQUESTS_PER_WINDOW:60}
+    window-seconds: ${RATE_LIMIT_WINDOW_SECONDS:60}
+  ai-detection:
+    enabled: ${AI_DETECTION_ENABLED:true}
+    service-url: ${AI_DETECTION_SERVICE_URL:http://localhost:8090}
+    timeout: ${AI_DETECTION_TIMEOUT:20s}
+    max-image-bytes: ${AI_DETECTION_MAX_IMAGE_BYTES:16777216}
+  media:
+    upload-dir: ${MEDIA_UPLOAD_DIR:uploads}
+    public-base-path: ${MEDIA_PUBLIC_BASE_PATH:/uploads}
+    max-image-bytes: ${MEDIA_MAX_IMAGE_BYTES:16777216}
+  geocoding:
+    base-url: ${GEOCODING_BASE_URL:https://nominatim.openstreetmap.org}
+    default-country-code: ${GEOCODING_COUNTRY_CODE:vn}
+    default-country-name: ${GEOCODING_COUNTRY_NAME:Việt Nam}
+    default-city: ${GEOCODING_DEFAULT_CITY:Hà Nội}
+    max-results: ${GEOCODING_MAX_RESULTS:8}
+  seed-admin:
+    email: ${ADMIN_EMAIL:}
+    password: ${ADMIN_PASSWORD:}
+    full-name: ${ADMIN_FULL_NAME:CityPulse Admin}
