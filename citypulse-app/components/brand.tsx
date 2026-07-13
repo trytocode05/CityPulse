@@ -1,10 +1,11 @@
+import Image from "next/image";
 import Link from "next/link";
 
 export function Brand({ compact = false }: { compact?: boolean }) {
   return (
     <Link href="/" className="flex items-center gap-2.5">
       <div className="overflow-hidden rounded-2xl shadow-[0_10px_28px_rgba(0,0,0,0.28)] ring-1 ring-white/10">
-        <img
+        <Image
           src="/hanoi-logo-badge.png"
           alt="CityPulse Hanoi logo"
           width={48}

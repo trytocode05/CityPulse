@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { clearAuthSession, readAuthSession, type AuthSession } from "@/lib/api";
 
 function initials(fullName: string): string {
@@ -9,11 +9,7 @@ function initials(fullName: string): string {
 }
 
 export function SessionMenu() {
-  const [session, setSession] = useState<AuthSession | null>(null);
-
-  useEffect(() => {
-    setSession(readAuthSession());
-  }, []);
+  const [session] = useState<AuthSession | null>(() => readAuthSession());
 
   const displayName = session?.fullName || "Người dùng CityPulse";
   const role = session?.role ? session.role.toLowerCase().replace("_", " ") : "Đã đăng nhập";

@@ -29,6 +29,8 @@ type IncidentMapSurfaceProps = {
   cityLabel?: string;
   selectedIncidentId?: string | null;
   onSelectIncident?: (incidentId: string | null) => void;
+  onVoteIncident?: (incidentId: string) => void;
+  onCommentIncident?: (incidentId: string) => void;
 };
 
 type PopupPosition = {
@@ -232,9 +234,13 @@ function MapControlIcon({
 function IncidentPopup({
   incident,
   position,
+  onVoteIncident,
+  onCommentIncident,
 }: {
   incident: Incident;
   position: PopupPosition;
+  onVoteIncident?: (incidentId: string) => void;
+  onCommentIncident?: (incidentId: string) => void;
 }) {
   const selectedImage = incident.images[0] ?? null;
   const reactionTone = getReactionTone(incident.severity);
@@ -324,6 +330,7 @@ function IncidentPopup({
           <div className="mt-3 grid grid-cols-3 gap-2">
             <button
               type="button"
+              onClick={() => onVoteIncident?.(incident.id)}
               className="rounded-2xl border border-white/10 bg-white/[0.04] px-3 py-2 text-xs font-semibold text-white/82 transition hover:bg-white/[0.08]"
             >
               👍 Quan tâm
@@ -336,6 +343,7 @@ function IncidentPopup({
             </button>
             <Link
               href={`/incidents/${incident.id}`}
+              onClick={() => onCommentIncident?.(incident.id)}
               className="rounded-2xl border border-white/10 bg-white/[0.04] px-3 py-2 text-center text-xs font-semibold text-white/82 transition hover:bg-white/[0.08]"
             >
               💬 Bình luận
@@ -381,6 +389,8 @@ export function IncidentMapSurface({
   cityLabel,
   selectedIncidentId,
   onSelectIncident,
+  onVoteIncident,
+  onCommentIncident,
 }: IncidentMapSurfaceProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const dragStateRef = useRef<DragState | null>(null);
@@ -791,7 +801,14 @@ export function IncidentMapSurface({
         </div>
       </div>
 
-      {selectedIncident && popupPosition ? <IncidentPopup incident={selectedIncident} position={popupPosition} /> : null}
+      {selectedIncident && popupPosition ? (
+        <IncidentPopup
+          incident={selectedIncident}
+          position={popupPosition}
+          onVoteIncident={onVoteIncident}
+          onCommentIncident={onCommentIncident}
+        />
+      ) : null}
     </div>
   );
 }

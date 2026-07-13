@@ -718,7 +718,6 @@ function IncidentPostSidebar({
 function SignedInHome({
   session,
   incidents,
-  loading,
   error,
   location = DEFAULT_LOCATION_STATE,
   selectedIncidentId,
@@ -729,7 +728,6 @@ function SignedInHome({
 }: {
   session: AuthSession;
   incidents: Incident[];
-  loading: boolean;
   error: string | null;
   location: UserLocationState;
   selectedIncidentId: string | null;
@@ -1106,7 +1104,6 @@ export default function HomePage() {
     <SignedInHome
       session={state.session}
       incidents={sortedIncidents}
-      loading={state.loading}
       error={state.error}
       location={state.location}
       selectedIncidentId={state.selectedIncidentId}

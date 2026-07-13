@@ -7,6 +7,7 @@ import com.citypulse.media.StoredMedia;
 import com.citypulse.notifications.NotificationService;
 import com.citypulse.notifications.NotificationType;
 import com.citypulse.realtime.IncidentRealtimeService;
+import com.citypulse.users.Role;
 import com.citypulse.users.User;
 import com.citypulse.users.UserRepository;
 import com.citypulse.votes.VoteRepository;
@@ -156,6 +157,7 @@ public class IncidentService {
     Incident incident = find(id);
     User actor = users.findByEmailIgnoreCase(actorEmail)
         .orElseThrow(() -> new ApiException(HttpStatus.UNAUTHORIZED, "User not found"));
+    validateStatusUpdatePermission(incident, status, actor);
     IncidentStatus oldStatus = incident.getStatus();
     incident.setStatus(status);
     if (status == IncidentStatus.RESOLVED) {
@@ -332,6 +334,25 @@ public class IncidentService {
     entry.setNewStatus(newStatus);
     entry.setNote(note);
     statusHistory.save(entry);
+  }
+
+  private void validateStatusUpdatePermission(Incident incident, IncidentStatus status, User actor) {
+    if (status != IncidentStatus.RESOLVED) {
+      return;
+    }
+
+    if (actor.getRole() == Role.ADMIN) {
+      return;
+    }
+
+    User assignee = incident.getAssignedTo();
+    if (assignee != null && assignee.getEmail() != null && assignee.getEmail().equalsIgnoreCase(actor.getEmail())) {
+      return;
+    }
+
+    throw new ApiException(
+        HttpStatus.FORBIDDEN,
+        "Only the assigned handler or an admin can mark an incident as resolved");
   }
 
   private String normalizeNote(String note) {
