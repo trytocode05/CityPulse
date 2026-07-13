@@ -1,49 +1,51 @@
-# Editors and local settings
 .vscode/
 .idea/
-*.swp
-*.swo
 
-# OS and temporary files
-.DS_Store
-Thumbs.db
-tmp/
-*.tmp
-
-# Logs and crash files
-*.log
-hs_err_pid*
-replay_pid*
-
-# Environment files
+# Environment and local overrides
 .env
 .env.*
 !.env.example
+!.env.local.example
 
-# Java / Maven
-target/
-*.class
-.mvn/
+# Node / frontend
+**/node_modules/
+**/.next/
+**/dist/
+**/build/
+**/coverage/
+**/tsconfig.tsbuildinfo
+**/npm-debug.log*
+**/yarn-debug.log*
+**/yarn-error.log*
+**/pnpm-debug.log*
 
-# Node / Next / Expo
-node_modules/
-.next/
-out/
-dist/
-.expo/
-.expo-shared/
-coverage/
+# Expo / React Native
+**/.expo/
+**/.expo-shared/
 
 # Python
-__pycache__/
-*.pyc
-.pytest_cache/
-.venv/
-venv/
+**/__pycache__/
+**/.pytest_cache/
+**/.venv/
+**/*.pyc
 
-# Build artifacts and uploads
+# Java / Maven
+**/target/
+**/.mvn/
+**/hs_err_pid*
+
+# Runtime outputs
+**/*.log
+**/*.out.log
+**/*.err.log
+
+# Local uploads and generated assets
 backend/uploads/
-models/*.pt
+models/
+
+# Temp folders
+.tmp-pdf-read/
+tmp/
 
 # Local tooling cache
 tools/.citypulse-dev/
@@ -52,6 +54,12 @@ tools/.citypulse-dev/
 CHAT_SUMMARY_*.md
 SESSION_SUMMARY_*.md
 README (2).md
+docs/archive/non-project/
 
-# Broken or accidental files
+# OS noise
+.DS_Store
+Thumbs.db
+
+# Accidental local scratch files
 e -Force .git
+tools/apache-maven-3.9.9-bin.zip
