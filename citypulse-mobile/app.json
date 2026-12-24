@@ -19,8 +19,8 @@
     "ios": {
       "bundleIdentifier": "com.citypulse.mobile",
       "infoPlist": {
-        "NSCameraUsageDescription": "CityPulse uses the camera so you can capture incident evidence for AI detection.",
-        "NSLocationWhenInUseUsageDescription": "CityPulse uses your location to attach accurate incident coordinates."
+        "NSCameraUsageDescription": "CityPulse sử dụng máy ảnh để chụp ảnh hiện trường sự cố cho AI nhận diện.",
+        "NSLocationWhenInUseUsageDescription": "CityPulse sử dụng vị trí của bạn để gắn tọa độ chính xác cho phản ánh sự cố."
       }
     },
     "plugins": [

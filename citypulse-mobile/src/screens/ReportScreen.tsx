@@ -1,9 +1,9 @@
+import { manipulateAsync, SaveFormat } from "expo-image-manipulator";
 import * as ImagePicker from "expo-image-picker";
 import * as Location from "expo-location";
 import { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
-  Image,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -12,53 +12,59 @@ import {
   View,
 } from "react-native";
 import {
+  checkDuplicates,
   createIncident,
   detectIncidentImage,
+  isOfflineOrNetworkError,
+  voteIncident,
   type AiDetectionResponse,
   type AuthSession,
+  type CreateIncidentInput,
+  type Incident,
   type Severity,
 } from "../api/client";
-import { clearReportDraft, readReportDraft, writeReportDraft } from "../storage/session";
+import { DetectionImagePreview } from "../components/DetectionImagePreview";
+import {
+  clearDraft,
+  enqueuePendingReport,
+  listPendingReports,
+  loadDraft,
+  removePendingReport,
+  saveDraft,
+  syncPendingReports,
+  type PendingReport,
+} from "../storage/offlineQueue";
+import {
+  CATEGORY_LABELS,
+  INCIDENT_CATEGORIES,
+  INCIDENT_SEVERITIES,
+  SEVERITY_LABELS,
+  formatCategoryLabel,
+  formatDateVi,
+  formatDistanceVi,
+  formatStatusLabel,
+  normalizeCategory,
+  type IncidentCategory,
+} from "../utils/localization";
 
-const categories = [
-  "pothole",
-  "flood",
-  "garbage",
-  "broken_infra",
-  "traffic",
-  "pollution",
-  "other",
-] as const;
-
-const severities: Severity[] = ["LOW", "MEDIUM", "HIGH", "CRITICAL"];
-
-const categoryLabels: Record<(typeof categories)[number], string> = {
-  pothole: "Pothole / road damage",
-  flood: "Flooding",
-  garbage: "Garbage",
-  broken_infra: "Broken infrastructure",
-  traffic: "Traffic issue",
-  pollution: "Pollution",
-  other: "Other",
-};
-
-const severityLabels: Record<Severity, string> = {
-  LOW: "Low",
-  MEDIUM: "Medium",
-  HIGH: "High",
-  CRITICAL: "Critical",
+type SelectedImage = {
+  uri: string;
+  name: string;
+  type: string;
+  width?: number | null;
+  height?: number | null;
 };
 
 type ReportDraft = {
   title: string;
   description: string;
-  category: (typeof categories)[number];
+  category: IncidentCategory;
   severity: Severity;
   district: string;
   address: string;
   latitude: string;
   longitude: string;
-  image: { uri: string; name: string; type: string } | null;
+  image: SelectedImage | null;
 };
 
 const EMPTY_DRAFT: ReportDraft = {
@@ -73,59 +79,111 @@ const EMPTY_DRAFT: ReportDraft = {
   image: null,
 };
 
-function normalizeCategory(value: string): (typeof categories)[number] {
-  return categories.includes(value as (typeof categories)[number])
-    ? (value as (typeof categories)[number])
-    : "other";
+function buildDetectionSummary(detection: AiDetectionResponse): string {
+  const categoryLabel = CATEGORY_LABELS[normalizeCategory(detection.category)];
+  const confidence = Math.round(detection.confidence * 100);
+  return `AI gợi ý nhóm "${categoryLabel}", mức độ ${SEVERITY_LABELS[detection.severity].toLowerCase()}, độ tin cậy ${confidence}%.`;
 }
 
-function buildDetectionSummary(detection: AiDetectionResponse): string {
-  const categoryLabel = categoryLabels[normalizeCategory(detection.category)];
-  const confidence = Math.round(detection.confidence * 100);
-  return `AI suggests ${categoryLabel}, ${severityLabels[detection.severity]} priority, confidence ${confidence}%.`;
+async function compressPickedImage(asset: ImagePicker.ImagePickerAsset): Promise<SelectedImage> {
+  const baseName = (asset.fileName ?? `su-co-${Date.now()}.jpg`).replace(/\.[^.]+$/, ".jpg");
+  try {
+    const actions =
+      asset.width && asset.width > 1280 ? [{ resize: { width: 1280 } }] : [];
+    const result = await manipulateAsync(asset.uri, actions, {
+      compress: 0.72,
+      format: SaveFormat.JPEG,
+    });
+    return {
+      uri: result.uri,
+      name: baseName,
+      type: "image/jpeg",
+      width: result.width,
+      height: result.height,
+    };
+  } catch {
+    return {
+      uri: asset.uri,
+      name: asset.fileName ?? `su-co-${Date.now()}.jpg`,
+      type: asset.mimeType ?? "image/jpeg",
+      width: asset.width ?? null,
+      height: asset.height ?? null,
+    };
+  }
+}
+
+function haversineDistanceKm(
+  lat1: number,
+  lon1: number,
+  lat2: number,
+  lon2: number,
+): number {
+  const dLat = ((lat2 - lat1) * Math.PI) / 180;
+  const dLon = ((lon2 - lon1) * Math.PI) / 180;
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos((lat1 * Math.PI) / 180) *
+      Math.cos((lat2 * Math.PI) / 180) *
+      Math.sin(dLon / 2) ** 2;
+  return 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
 export function ReportScreen({
   session,
   onSubmitted,
+  onPendingCountChange,
 }: {
   session: AuthSession;
   onSubmitted?: () => void;
+  onPendingCountChange?: (count: number) => void;
 }) {
   const [title, setTitle] = useState(EMPTY_DRAFT.title);
   const [description, setDescription] = useState(EMPTY_DRAFT.description);
-  const [category, setCategory] = useState<(typeof categories)[number]>(EMPTY_DRAFT.category);
+  const [category, setCategory] = useState<IncidentCategory>(EMPTY_DRAFT.category);
   const [severity, setSeverity] = useState<Severity>(EMPTY_DRAFT.severity);
   const [district, setDistrict] = useState(EMPTY_DRAFT.district);
   const [address, setAddress] = useState(EMPTY_DRAFT.address);
   const [latitude, setLatitude] = useState(EMPTY_DRAFT.latitude);
   const [longitude, setLongitude] = useState(EMPTY_DRAFT.longitude);
-  const [image, setImage] = useState<{ uri: string; name: string; type: string } | null>(EMPTY_DRAFT.image);
+  const [image, setImage] = useState<SelectedImage | null>(EMPTY_DRAFT.image);
   const [aiDetection, setAiDetection] = useState<AiDetectionResponse | null>(null);
   const [loadingDetect, setLoadingDetect] = useState(false);
   const [loadingSubmit, setLoadingSubmit] = useState(false);
   const [loadingLocation, setLoadingLocation] = useState(false);
+  const [checkingDuplicates, setCheckingDuplicates] = useState(false);
+  const [duplicates, setDuplicates] = useState<Incident[]>([]);
+  const [confirmingDuplicateId, setConfirmingDuplicateId] = useState<string | null>(null);
+  const [duplicateAcknowledged, setDuplicateAcknowledged] = useState(false);
+  const [pendingReports, setPendingReports] = useState<PendingReport[]>([]);
+  const [syncingQueue, setSyncingQueue] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const restoredDraftRef = useRef(false);
 
+  async function refreshPendingQueue(): Promise<void> {
+    const items = await listPendingReports();
+    setPendingReports(items);
+    onPendingCountChange?.(items.length);
+  }
+
   useEffect(() => {
-    readReportDraft<ReportDraft>().then((draft) => {
+    void refreshPendingQueue();
+    loadDraft<ReportDraft>().then((draft) => {
       if (!draft) {
         restoredDraftRef.current = true;
         return;
       }
 
-      setTitle(draft.title);
-      setDescription(draft.description);
-      setCategory(draft.category);
-      setSeverity(draft.severity);
-      setDistrict(draft.district);
-      setAddress(draft.address);
-      setLatitude(draft.latitude);
-      setLongitude(draft.longitude);
-      setImage(draft.image);
-      setMessage("Unsaved draft restored on this device.");
+      setTitle(draft.title ?? "");
+      setDescription(draft.description ?? "");
+      setCategory(normalizeCategory(draft.category));
+      setSeverity(draft.severity ?? "MEDIUM");
+      setDistrict(draft.district ?? "");
+      setAddress(draft.address ?? "");
+      setLatitude(draft.latitude ?? "");
+      setLongitude(draft.longitude ?? "");
+      setImage(draft.image ?? null);
+      setMessage("Đã khôi phục bản nháp chưa gửi trên thiết bị.");
       restoredDraftRef.current = true;
     });
   }, []);
@@ -147,31 +205,52 @@ export function ReportScreen({
       image,
     };
 
-    const hasContent = Object.values({
-      title,
-      description,
-      district,
-      address,
-      latitude,
-      longitude,
-    }).some((value) => value.trim().length > 0) || image !== null;
+    const hasContent =
+      Object.values({
+        title,
+        description,
+        district,
+        address,
+        latitude,
+        longitude,
+      }).some((value) => value.trim().length > 0) || image !== null;
 
     if (!hasContent) {
-      void clearReportDraft();
+      void clearDraft();
       return;
     }
 
-    void writeReportDraft(draft);
+    void saveDraft(draft);
   }, [address, category, description, district, image, latitude, longitude, severity, title]);
 
+  async function runDuplicateLookup(
+    latValue: number,
+    lngValue: number,
+    nextCategory: string,
+  ): Promise<Incident[]> {
+    if (!Number.isFinite(latValue) || !Number.isFinite(lngValue)) {
+      return [];
+    }
+    try {
+      setCheckingDuplicates(true);
+      const found = await checkDuplicates(latValue, lngValue, nextCategory, 150);
+      setDuplicates(found);
+      return found;
+    } catch {
+      return [];
+    } finally {
+      setCheckingDuplicates(false);
+    }
+  }
+
   async function analyzeImage(
-    nextImage: { uri: string; name: string; type: string },
+    nextImage: SelectedImage,
     source: "auto" | "manual",
   ): Promise<void> {
     try {
       setLoadingDetect(true);
       setError(null);
-      setMessage(source === "auto" ? "Image captured. AI is analyzing it now..." : null);
+      setMessage(source === "auto" ? "Đã chọn ảnh. AI đang phân tích hiện trường..." : null);
 
       const detection = await detectIncidentImage(nextImage, session.token);
       const nextCategory = normalizeCategory(detection.category);
@@ -181,12 +260,22 @@ export function ReportScreen({
       setCategory(nextCategory);
       setSeverity(detection.severity);
       setDescription((current) => current.trim() || summary);
-      setTitle((current) => current.trim() || `Report: ${categoryLabels[nextCategory]}`);
-      setMessage("AI analysis completed and suggested category and severity.");
+      setTitle((current) => current.trim() || `Phản ánh: ${CATEGORY_LABELS[nextCategory]}`);
+      setMessage("AI đã phân tích xong và gợi ý loại sự cố cùng mức độ ưu tiên.");
+
+      const latNum = Number(latitude);
+      const lngNum = Number(longitude);
+      if (latitude.trim() && longitude.trim() && Number.isFinite(latNum) && Number.isFinite(lngNum)) {
+        void runDuplicateLookup(latNum, lngNum, nextCategory);
+      }
     } catch (nextError) {
-      setError(nextError instanceof Error ? nextError.message : "Unable to analyze the image right now.");
+      setError(
+        nextError instanceof Error
+          ? nextError.message
+          : "Không thể phân tích ảnh bằng AI lúc này.",
+      );
       if (source === "auto") {
-        setMessage("Image saved. You can still complete the report manually.");
+        setMessage("Đã lưu ảnh vào bản nháp. Bạn vẫn có thể điền thông tin thủ công.");
       }
     } finally {
       setLoadingDetect(false);
@@ -196,24 +285,19 @@ export function ReportScreen({
   async function takePhoto(): Promise<void> {
     const permission = await ImagePicker.requestCameraPermissionsAsync();
     if (!permission.granted) {
-      setError("Camera permission is required to capture the scene.");
+      setError("Cần cấp quyền máy ảnh để chụp ảnh hiện trường.");
       return;
     }
 
     const result = await ImagePicker.launchCameraAsync({
-      mediaTypes: ImagePicker.MediaTypeOptions.Images,
-      quality: 0.8,
+      mediaTypes: ["images"],
+      quality: 0.7,
     });
     if (result.canceled || !result.assets[0]) {
       return;
     }
 
-    const asset = result.assets[0];
-    const nextImage = {
-      uri: asset.uri,
-      name: asset.fileName ?? `incident-${Date.now()}.jpg`,
-      type: asset.mimeType ?? "image/jpeg",
-    };
+    const nextImage = await compressPickedImage(result.assets[0]);
     setImage(nextImage);
     setAiDetection(null);
     setError(null);
@@ -224,24 +308,19 @@ export function ReportScreen({
   async function pickFromLibrary(): Promise<void> {
     const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!permission.granted) {
-      setError("Photo library permission is required to attach an image.");
+      setError("Cần cấp quyền thư viện ảnh để đính kèm hình ảnh.");
       return;
     }
 
     const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ImagePicker.MediaTypeOptions.Images,
-      quality: 0.8,
+      mediaTypes: ["images"],
+      quality: 0.7,
     });
     if (result.canceled || !result.assets[0]) {
       return;
     }
 
-    const asset = result.assets[0];
-    const nextImage = {
-      uri: asset.uri,
-      name: asset.fileName ?? `incident-${Date.now()}.jpg`,
-      type: asset.mimeType ?? "image/jpeg",
-    };
+    const nextImage = await compressPickedImage(result.assets[0]);
     setImage(nextImage);
     setAiDetection(null);
     setError(null);
@@ -255,7 +334,7 @@ export function ReportScreen({
       setError(null);
       const permission = await Location.requestForegroundPermissionsAsync();
       if (!permission.granted) {
-        setError("Location permission is required to pin the report.");
+        setError("Cần cấp quyền vị trí để gắn tọa độ chính xác cho phản ánh.");
         return;
       }
 
@@ -266,22 +345,32 @@ export function ReportScreen({
       const nextLng = coords.coords.longitude.toFixed(7);
       setLatitude(nextLat);
       setLongitude(nextLng);
+      setDuplicateAcknowledged(false);
 
-      const reverse = await Location.reverseGeocodeAsync({
-        latitude: coords.coords.latitude,
-        longitude: coords.coords.longitude,
-      });
-      const top = reverse[0];
-      if (top) {
-        const districtValue = top.district || top.subregion || top.city || top.region || district;
-        const addressValue = [top.name, top.street, top.city, top.region].filter(Boolean).join(", ");
-        setDistrict((current) => current || districtValue || "");
-        setAddress((current) => current || addressValue || "");
+      try {
+        const reverse = await Location.reverseGeocodeAsync({
+          latitude: coords.coords.latitude,
+          longitude: coords.coords.longitude,
+        });
+        const top = reverse[0];
+        if (top) {
+          const districtValue = top.district || top.subregion || top.city || top.region || district;
+          const addressValue = [top.name, top.street, top.district, top.city]
+            .filter(Boolean)
+            .join(", ");
+          setDistrict((current) => current || districtValue || "");
+          setAddress((current) => current || addressValue || "");
+        }
+      } catch {
+        // Bỏ qua nếu thiết bị không thể reverse geocode khi ngoại tuyến.
       }
 
-      setMessage("Current location attached to the report draft.");
+      setMessage("Đã gắn tọa độ hiện tại vào bản nháp phản ánh.");
+      void runDuplicateLookup(coords.coords.latitude, coords.coords.longitude, category);
     } catch (nextError) {
-      setError(nextError instanceof Error ? nextError.message : "Unable to fetch the current location.");
+      setError(
+        nextError instanceof Error ? nextError.message : "Không thể lấy vị trí hiện tại.",
+      );
     } finally {
       setLoadingLocation(false);
     }
@@ -289,7 +378,7 @@ export function ReportScreen({
 
   async function runDetection(): Promise<void> {
     if (!image) {
-      setError("Capture or choose an image before running AI detection.");
+      setError("Vui lòng chụp hoặc chọn ảnh trước khi chạy phân tích AI.");
       return;
     }
 
@@ -307,43 +396,112 @@ export function ReportScreen({
     setLongitude(EMPTY_DRAFT.longitude);
     setImage(EMPTY_DRAFT.image);
     setAiDetection(null);
+    setDuplicates([]);
+    setDuplicateAcknowledged(false);
     setError(null);
-    setMessage("Draft cleared on this device.");
-    await clearReportDraft();
+    setMessage("Đã xóa bản nháp trên thiết bị.");
+    await clearDraft();
+  }
+
+  async function handleConfirmExistingDuplicate(dup: Incident): Promise<void> {
+    try {
+      setConfirmingDuplicateId(dup.id);
+      setError(null);
+      const result = await voteIncident(dup.id, session.token);
+      await clearDraft();
+      setAiDetection(null);
+      setImage(null);
+      setTitle("");
+      setDescription("");
+      setDuplicates([]);
+      setDuplicateAcknowledged(false);
+      setMessage(
+        `Đã xác nhận sự cố có sẵn "${dup.title}" (tổng ${result.votes} lượt ủng hộ). Cảm ơn bạn đã chung tay giảm báo cáo trùng lặp!`,
+      );
+      onSubmitted?.();
+    } catch (nextError) {
+      setError(
+        nextError instanceof Error
+          ? nextError.message
+          : "Không thể xác nhận sự cố có sẵn lúc này.",
+      );
+    } finally {
+      setConfirmingDuplicateId(null);
+    }
+  }
+
+  async function handleSyncPendingNow(): Promise<void> {
+    try {
+      setSyncingQueue(true);
+      setError(null);
+      const result = await syncPendingReports(session.token);
+      await refreshPendingQueue();
+      if (result.authExpired) {
+        setError(result.message);
+      } else {
+        setMessage(result.message);
+      }
+      if (result.syncedCount > 0) {
+        onSubmitted?.();
+      }
+    } finally {
+      setSyncingQueue(false);
+    }
+  }
+
+  async function handleRemovePending(id: string): Promise<void> {
+    await removePendingReport(id);
+    await refreshPendingQueue();
   }
 
   async function submitReport(): Promise<void> {
     if (!title.trim() || !description.trim() || !district.trim() || !address.trim()) {
-      setError("Please complete title, description, district, and address before submitting.");
+      setError("Vui lòng nhập đầy đủ tiêu đề, mô tả, quận/huyện và địa chỉ trước khi gửi.");
       return;
     }
-    if (!latitude.trim() || !longitude.trim()) {
-      setError("Please use your current location or enter valid coordinates.");
+
+    const latNum = Number(latitude);
+    const lngNum = Number(longitude);
+    if (!latitude.trim() || !longitude.trim() || !Number.isFinite(latNum) || !Number.isFinite(lngNum)) {
+      setError("Vui lòng lấy vị trí hiện tại hoặc nhập tọa độ hợp lệ.");
       return;
     }
+
+    if (!duplicateAcknowledged) {
+      const foundDuplicates =
+        duplicates.length > 0 ? duplicates : await runDuplicateLookup(latNum, lngNum, category);
+      if (foundDuplicates.length > 0) {
+        setError(
+          `Phát hiện ${foundDuplicates.length} sự cố tương tự gần đây (trong bán kính 150 m). Bạn có thể bấm "Xác nhận sự cố có sẵn" bên dưới hoặc bấm "Vẫn gửi báo cáo mới".`,
+        );
+        return;
+      }
+    }
+
+    const payload: CreateIncidentInput = {
+      title: title.trim(),
+      description: description.trim(),
+      category,
+      severity,
+      district: district.trim(),
+      address: address.trim(),
+      latitude: latNum,
+      longitude: lngNum,
+      image,
+      aiCategory: aiDetection?.category ?? null,
+      aiSeverity: aiDetection?.severity ?? null,
+      aiConfidence: aiDetection?.confidence ?? null,
+      aiDetectionsJson: aiDetection?.detections ? JSON.stringify(aiDetection.detections) : null,
+      imageWidth: aiDetection?.imageWidth ?? image?.width ?? null,
+      imageHeight: aiDetection?.imageHeight ?? image?.height ?? null,
+    };
 
     try {
       setLoadingSubmit(true);
       setError(null);
       setMessage(null);
-      const incident = await createIncident(
-        {
-          title: title.trim(),
-          description: description.trim(),
-          category,
-          severity,
-          district: district.trim(),
-          address: address.trim(),
-          latitude: Number(latitude),
-          longitude: Number(longitude),
-          image,
-          aiCategory: aiDetection?.category ?? null,
-          aiSeverity: aiDetection?.severity ?? null,
-          aiConfidence: aiDetection?.confidence ?? null,
-        },
-        session.token,
-      );
-      await clearReportDraft();
+      const incident = await createIncident(payload, session.token);
+      await clearDraft();
       setAiDetection(null);
       setImage(null);
       setTitle("");
@@ -352,34 +510,117 @@ export function ReportScreen({
       setAddress("");
       setLatitude("");
       setLongitude("");
-      setMessage(`Submitted successfully: "${incident.title}".`);
+      setDuplicates([]);
+      setDuplicateAcknowledged(false);
+      setMessage(`Gửi phản ánh thành công: "${incident.title}".`);
       onSubmitted?.();
     } catch (nextError) {
-      setError(nextError instanceof Error ? nextError.message : "Unable to submit the report right now.");
+      if (isOfflineOrNetworkError(nextError)) {
+        await enqueuePendingReport(
+          payload,
+          nextError instanceof Error ? nextError.message : "Mất kết nối mạng",
+        );
+        await clearDraft();
+        await refreshPendingQueue();
+        setAiDetection(null);
+        setImage(null);
+        setTitle("");
+        setDescription("");
+        setDuplicates([]);
+        setDuplicateAcknowledged(false);
+        setError(null);
+        setMessage(
+          "Không thể kết nối máy chủ. Báo cáo đã được lưu an toàn vào hàng đợi ngoại tuyến và sẽ gửi lại khi bạn bấm \"Đồng bộ ngay\" hoặc có mạng ổn định.",
+        );
+      } else {
+        setError(
+          nextError instanceof Error
+            ? nextError.message
+            : "Không thể gửi phản ánh lúc này.",
+        );
+      }
     } finally {
       setLoadingSubmit(false);
     }
   }
 
+  const parsedLat = Number(latitude);
+  const parsedLng = Number(longitude);
+
   return (
-    <ScrollView contentContainerStyle={styles.content}>
+    <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+      {pendingReports.length > 0 ? (
+        <View style={styles.offlineCard}>
+          <View style={styles.offlineHeader}>
+            <View style={styles.offlineTitleWrap}>
+              <Text style={styles.offlineTitle}>
+                Hàng đợi ngoại tuyến ({pendingReports.length} báo cáo)
+              </Text>
+              <Text style={styles.offlineSubtext}>
+                Các phản ánh chưa gửi được sẽ được lưu cục bộ trên máy.
+              </Text>
+            </View>
+            <Pressable
+              style={[styles.syncNowButton, syncingQueue ? styles.buttonDisabled : null]}
+              onPress={() => void handleSyncPendingNow()}
+              disabled={syncingQueue}
+            >
+              {syncingQueue ? (
+                <ActivityIndicator color="#ffffff" size="small" />
+              ) : (
+                <Text style={styles.syncNowText}>Đồng bộ ngay</Text>
+              )}
+            </Pressable>
+          </View>
+
+          {pendingReports.map((item) => (
+            <View key={item.id} style={styles.pendingItem}>
+              <View style={styles.pendingItemText}>
+                <Text style={styles.pendingTitle}>{item.payload.title}</Text>
+                <Text style={styles.helperText}>
+                  {formatCategoryLabel(item.payload.category)} • {formatDateVi(item.createdAt)}
+                </Text>
+                {item.lastError ? <Text style={styles.pendingError}>{item.lastError}</Text> : null}
+              </View>
+              <Pressable onPress={() => void handleRemovePending(item.id)}>
+                <Text style={styles.removePendingText}>Xóa</Text>
+              </Pressable>
+            </View>
+          ))}
+        </View>
+      ) : null}
+
       <View style={styles.card}>
-        <Text style={styles.sectionTitle}>Scene image</Text>
+        <Text style={styles.sectionTitle}>Ảnh hiện trường</Text>
         <Text style={styles.sectionCopy}>
-          Capture or pick an image. YOLO can suggest the incident type and severity before you submit.
+          Chụp hoặc chọn ảnh từ thư viện. Hệ thống tự nén ảnh tối ưu băng thông và dùng AI gợi ý
+          nhóm sự cố cùng vùng khoanh nhận diện.
         </Text>
 
         <View style={styles.buttonRow}>
-          <ActionButton label="Take photo" onPress={() => void takePhoto()} />
-          <ActionButton label="Choose photo" onPress={() => void pickFromLibrary()} />
+          <ActionButton label="Chụp ảnh" onPress={() => void takePhoto()} />
+          <ActionButton label="Chọn từ thư viện" onPress={() => void pickFromLibrary()} />
         </View>
 
-        {image ? <Image source={{ uri: image.uri }} style={styles.preview} /> : null}
-        {image ? <Text style={styles.helperText}>{image.name}</Text> : null}
+        {image ? (
+          <DetectionImagePreview
+            uri={image.uri}
+            detections={aiDetection?.detections ?? []}
+            imageWidth={aiDetection?.imageWidth ?? image.width}
+            imageHeight={aiDetection?.imageHeight ?? image.height}
+            height={220}
+          />
+        ) : null}
+        {image ? (
+          <Text style={styles.helperText}>
+            Tệp ảnh: {image.name}
+            {image.width && image.height ? ` (${image.width}×${image.height})` : ""}
+          </Text>
+        ) : null}
 
         {image ? (
           <ActionButton
-            label={loadingDetect ? "Analyzing..." : "Run YOLO again"}
+            label={loadingDetect ? "Đang phân tích AI..." : "Phân tích lại bằng AI"}
             onPress={() => void runDetection()}
             disabled={loadingDetect}
             primary
@@ -390,50 +631,54 @@ export function ReportScreen({
           <View style={styles.detectBox}>
             <Text style={styles.detectTitle}>{buildDetectionSummary(aiDetection)}</Text>
             <Text style={styles.helperText}>
-              {categoryLabels[normalizeCategory(aiDetection.category)]} | {severityLabels[aiDetection.severity]} |{" "}
-              Confidence {Math.round(aiDetection.confidence * 100)}%
+              {CATEGORY_LABELS[normalizeCategory(aiDetection.category)]} •{" "}
+              {SEVERITY_LABELS[aiDetection.severity]} • Độ tin cậy{" "}
+              {Math.round(aiDetection.confidence * 100)}%
             </Text>
           </View>
         ) : null}
       </View>
 
       <View style={styles.card}>
-        <Text style={styles.sectionTitle}>Report details</Text>
+        <Text style={styles.sectionTitle}>Thông tin chi tiết phản ánh</Text>
 
         <TextInput
           style={styles.input}
           value={title}
           onChangeText={setTitle}
-          placeholder="Title"
+          placeholder="Tiêu đề sự cố (ví dụ: Ổ gà lớn trước số nhà 45...)"
           placeholderTextColor="#98a2b3"
         />
         <TextInput
           style={[styles.input, styles.textArea]}
           value={description}
           onChangeText={setDescription}
-          placeholder="Describe what happened"
+          placeholder="Mô tả chi tiết tình trạng hiện trường và mức độ ảnh hưởng..."
           placeholderTextColor="#98a2b3"
           multiline
         />
 
-        <Text style={styles.label}>Incident type</Text>
+        <Text style={styles.label}>Loại sự cố</Text>
         <View style={styles.chipWrap}>
-          {categories.map((item) => (
+          {INCIDENT_CATEGORIES.map((item) => (
             <Chip
               key={item}
-              label={categoryLabels[item]}
+              label={CATEGORY_LABELS[item]}
               active={category === item}
-              onPress={() => setCategory(item)}
+              onPress={() => {
+                setCategory(item);
+                setDuplicateAcknowledged(false);
+              }}
             />
           ))}
         </View>
 
-        <Text style={styles.label}>Priority</Text>
+        <Text style={styles.label}>Mức độ ưu tiên</Text>
         <View style={styles.chipWrap}>
-          {severities.map((item) => (
+          {INCIDENT_SEVERITIES.map((item) => (
             <Chip
               key={item}
-              label={severityLabels[item]}
+              label={SEVERITY_LABELS[item]}
               active={severity === item}
               onPress={() => setSeverity(item)}
             />
@@ -444,47 +689,131 @@ export function ReportScreen({
           style={styles.input}
           value={district}
           onChangeText={setDistrict}
-          placeholder="District / ward"
+          placeholder="Quận / Huyện / Phường"
           placeholderTextColor="#98a2b3"
         />
         <TextInput
           style={styles.input}
           value={address}
           onChangeText={setAddress}
-          placeholder="Street address / landmark"
+          placeholder="Số nhà, tên đường hoặc điểm mốc gần nhất"
           placeholderTextColor="#98a2b3"
         />
 
-        <ActionButton
-          label={loadingLocation ? "Getting location..." : "Use current location"}
-          onPress={() => void useCurrentLocation()}
-          disabled={loadingLocation}
-        />
+        <View style={styles.buttonRow}>
+          <ActionButton
+            label={loadingLocation ? "Đang định vị..." : "Lấy vị trí hiện tại"}
+            onPress={() => void useCurrentLocation()}
+            disabled={loadingLocation}
+          />
+          <ActionButton
+            label={checkingDuplicates ? "Đang kiểm tra..." : "Kiểm tra trùng lặp"}
+            onPress={() => void runDuplicateLookup(parsedLat, parsedLng, category)}
+            disabled={
+              checkingDuplicates ||
+              !latitude.trim() ||
+              !longitude.trim() ||
+              !Number.isFinite(parsedLat) ||
+              !Number.isFinite(parsedLng)
+            }
+          />
+        </View>
 
         <View style={styles.coordRow}>
           <TextInput
             style={[styles.input, styles.coordInput]}
             value={latitude}
-            onChangeText={setLatitude}
-            placeholder="Latitude"
+            onChangeText={(value) => {
+              setLatitude(value);
+              setDuplicateAcknowledged(false);
+            }}
+            placeholder="Vĩ độ (Latitude)"
             placeholderTextColor="#98a2b3"
+            keyboardType="numeric"
           />
           <TextInput
             style={[styles.input, styles.coordInput]}
             value={longitude}
-            onChangeText={setLongitude}
-            placeholder="Longitude"
+            onChangeText={(value) => {
+              setLongitude(value);
+              setDuplicateAcknowledged(false);
+            }}
+            placeholder="Kinh độ (Longitude)"
             placeholderTextColor="#98a2b3"
+            keyboardType="numeric"
           />
         </View>
+
+        {duplicates.length > 0 ? (
+          <View style={styles.duplicateBox}>
+            <Text style={styles.duplicateTitle}>
+              Cảnh báo trùng lặp: Có {duplicates.length} sự cố đang mở gần vị trí này
+            </Text>
+            <Text style={styles.duplicateSubtitle}>
+              Thay vì tạo báo cáo mới, bạn có thể xác nhận sự cố đã có để tăng độ ưu tiên:
+            </Text>
+            {duplicates.slice(0, 3).map((dup) => {
+              const distText =
+                Number.isFinite(parsedLat) && Number.isFinite(parsedLng)
+                  ? formatDistanceVi(
+                      haversineDistanceKm(parsedLat, parsedLng, dup.latitude, dup.longitude),
+                    )
+                  : "";
+              return (
+                <View key={dup.id} style={styles.duplicateItem}>
+                  <Text style={styles.duplicateItemTitle}>{dup.title}</Text>
+                  <Text style={styles.helperText}>
+                    {formatCategoryLabel(dup.category)} • {formatStatusLabel(dup.status)} •{" "}
+                    {dup.votes} lượt ủng hộ{distText ? ` • ${distText}` : ""}
+                  </Text>
+                  <Pressable
+                    style={[
+                      styles.confirmDupButton,
+                      confirmingDuplicateId === dup.id ? styles.buttonDisabled : null,
+                    ]}
+                    onPress={() => void handleConfirmExistingDuplicate(dup)}
+                    disabled={confirmingDuplicateId !== null}
+                  >
+                    <Text style={styles.confirmDupText}>
+                      {confirmingDuplicateId === dup.id
+                        ? "Đang xác nhận..."
+                        : "Xác nhận sự cố có sẵn (+1)"}
+                    </Text>
+                  </Pressable>
+                </View>
+              );
+            })}
+            <Pressable
+              style={styles.ignoreDupButton}
+              onPress={() => {
+                setDuplicateAcknowledged(true);
+                setError(null);
+              }}
+            >
+              <Text style={styles.ignoreDupText}>
+                {duplicateAcknowledged
+                  ? "Đã xác nhận đây là sự cố khác — bấm Gửi báo cáo để tiếp tục"
+                  : "Đây là sự cố khác — Vẫn gửi báo cáo mới"}
+              </Text>
+            </Pressable>
+          </View>
+        ) : null}
 
         {error ? <Banner tone="error" message={error} /> : null}
         {message ? <Banner tone="success" message={message} /> : null}
 
         <View style={styles.buttonRow}>
-          <ActionButton label="Clear draft" onPress={() => void clearDraftForm()} />
-          <Pressable style={styles.submitButton} onPress={() => void submitReport()} disabled={loadingSubmit}>
-            {loadingSubmit ? <ActivityIndicator color="#fcfcfd" /> : <Text style={styles.submitButtonText}>Submit report</Text>}
+          <ActionButton label="Xóa bản nháp" onPress={() => void clearDraftForm()} />
+          <Pressable
+            style={[styles.submitButton, loadingSubmit ? styles.buttonDisabled : null]}
+            onPress={() => void submitReport()}
+            disabled={loadingSubmit}
+          >
+            {loadingSubmit ? (
+              <ActivityIndicator color="#fcfcfd" />
+            ) : (
+              <Text style={styles.submitButtonText}>Gửi phản ánh</Text>
+            )}
           </Pressable>
         </View>
       </View>
@@ -505,11 +834,17 @@ function ActionButton({
 }) {
   return (
     <Pressable
-      style={[styles.actionButton, primary ? styles.actionButtonPrimary : null, disabled ? styles.buttonDisabled : null]}
+      style={[
+        styles.actionButton,
+        primary ? styles.actionButtonPrimary : null,
+        disabled ? styles.buttonDisabled : null,
+      ]}
       onPress={onPress}
       disabled={disabled}
     >
-      <Text style={[styles.actionButtonText, primary ? styles.actionButtonTextPrimary : null]}>{label}</Text>
+      <Text style={[styles.actionButtonText, primary ? styles.actionButtonTextPrimary : null]}>
+        {label}
+      </Text>
     </Pressable>
   );
 }
@@ -543,6 +878,73 @@ const styles = StyleSheet.create({
     padding: 20,
     gap: 16,
   },
+  offlineCard: {
+    backgroundColor: "#fffbeb",
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: "#fde68a",
+    padding: 14,
+    gap: 10,
+  },
+  offlineHeader: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    gap: 10,
+  },
+  offlineTitleWrap: {
+    flex: 1,
+    gap: 2,
+  },
+  offlineTitle: {
+    fontSize: 15,
+    fontWeight: "800",
+    color: "#92400e",
+  },
+  offlineSubtext: {
+    fontSize: 12,
+    color: "#78350f",
+  },
+  syncNowButton: {
+    backgroundColor: "#d97706",
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+  },
+  syncNowText: {
+    color: "#ffffff",
+    fontWeight: "800",
+    fontSize: 13,
+  },
+  pendingItem: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
+    backgroundColor: "#ffffff",
+    borderRadius: 12,
+    padding: 10,
+    borderWidth: 1,
+    borderColor: "#fef3c7",
+  },
+  pendingItemText: {
+    flex: 1,
+    gap: 2,
+  },
+  pendingTitle: {
+    fontSize: 14,
+    fontWeight: "700",
+    color: "#1e293b",
+  },
+  pendingError: {
+    fontSize: 12,
+    color: "#b45309",
+  },
+  removePendingText: {
+    fontSize: 13,
+    fontWeight: "700",
+    color: "#dc2626",
+  },
   card: {
     backgroundColor: "#ffffff",
     borderRadius: 22,
@@ -552,8 +954,8 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   sectionTitle: {
-    fontSize: 20,
-    lineHeight: 26,
+    fontSize: 19,
+    lineHeight: 25,
     fontWeight: "800",
     color: "#101828",
   },
@@ -570,7 +972,7 @@ const styles = StyleSheet.create({
     flex: 1,
     borderRadius: 14,
     paddingVertical: 12,
-    paddingHorizontal: 14,
+    paddingHorizontal: 12,
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: "#f8fafc",
@@ -585,18 +987,13 @@ const styles = StyleSheet.create({
     color: "#344054",
     fontWeight: "800",
     textAlign: "center",
+    fontSize: 14,
   },
   actionButtonTextPrimary: {
     color: "#fcfcfd",
   },
   buttonDisabled: {
     opacity: 0.65,
-  },
-  preview: {
-    width: "100%",
-    height: 220,
-    borderRadius: 18,
-    backgroundColor: "#e4e7ec",
   },
   helperText: {
     fontSize: 13,
@@ -627,7 +1024,7 @@ const styles = StyleSheet.create({
     color: "#101828",
   },
   textArea: {
-    minHeight: 110,
+    minHeight: 105,
     textAlignVertical: "top",
   },
   label: {
@@ -655,6 +1052,7 @@ const styles = StyleSheet.create({
   chipText: {
     color: "#475467",
     fontWeight: "700",
+    fontSize: 13,
   },
   chipTextActive: {
     color: "#b45309",
@@ -665,6 +1063,58 @@ const styles = StyleSheet.create({
   },
   coordInput: {
     flex: 1,
+  },
+  duplicateBox: {
+    borderRadius: 16,
+    backgroundColor: "#fff7ed",
+    borderWidth: 1,
+    borderColor: "#fed7aa",
+    padding: 12,
+    gap: 10,
+  },
+  duplicateTitle: {
+    fontSize: 14,
+    fontWeight: "800",
+    color: "#9a3412",
+  },
+  duplicateSubtitle: {
+    fontSize: 13,
+    lineHeight: 18,
+    color: "#7c2d12",
+  },
+  duplicateItem: {
+    backgroundColor: "#ffffff",
+    borderRadius: 12,
+    padding: 10,
+    gap: 6,
+    borderWidth: 1,
+    borderColor: "#ffedd5",
+  },
+  duplicateItemTitle: {
+    fontSize: 14,
+    fontWeight: "800",
+    color: "#0f172a",
+  },
+  confirmDupButton: {
+    backgroundColor: "#0f766e",
+    borderRadius: 10,
+    paddingVertical: 9,
+    alignItems: "center",
+  },
+  confirmDupText: {
+    color: "#ffffff",
+    fontWeight: "800",
+    fontSize: 13,
+  },
+  ignoreDupButton: {
+    paddingVertical: 6,
+    alignItems: "center",
+  },
+  ignoreDupText: {
+    color: "#9a3412",
+    fontWeight: "700",
+    fontSize: 13,
+    textDecorationLine: "underline",
   },
   banner: {
     borderRadius: 14,
@@ -682,6 +1132,7 @@ const styles = StyleSheet.create({
   bannerText: {
     color: "#344054",
     lineHeight: 20,
+    fontSize: 14,
   },
   submitButton: {
     flex: 1,

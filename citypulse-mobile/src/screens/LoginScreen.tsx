@@ -33,20 +33,24 @@ export function LoginScreen({
       style={styles.root}
       behavior={Platform.OS === "ios" ? "padding" : undefined}
     >
-      <ScrollView contentContainerStyle={styles.content}>
+      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <View style={styles.panel}>
-          <Text style={styles.eyebrow}>CityPulse Mobile</Text>
-          <Text style={styles.title}>Field reporting with camera-first AI assist</Text>
+          <Text style={styles.eyebrow}>CityPulse Di Động</Text>
+          <Text style={styles.title}>Phản ánh sự cố đô thị nhanh với trợ lý AI</Text>
           <Text style={styles.subtitle}>
-            Sign in on mobile, capture an incident, let YOLO suggest the category, then submit the
-            report with your live coordinates.
+            Đăng nhập trên điện thoại, chụp ảnh hiện trường, để AI tự gợi ý loại sự cố và mức độ,
+            sau đó gửi kèm tọa độ GPS chính xác.
           </Text>
 
           <View style={styles.segment}>
-            <ModeButton active={mode === "login"} label="Login" onPress={() => onModeChange("login")} />
+            <ModeButton
+              active={mode === "login"}
+              label="Đăng nhập"
+              onPress={() => onModeChange("login")}
+            />
             <ModeButton
               active={mode === "register"}
-              label="Register"
+              label="Đăng ký"
               onPress={() => onModeChange("register")}
             />
           </View>
@@ -56,7 +60,7 @@ export function LoginScreen({
               style={styles.input}
               value={fullName}
               onChangeText={setFullName}
-              placeholder="Full name"
+              placeholder="Họ và tên"
               placeholderTextColor="#98a2b3"
             />
           ) : null}
@@ -67,7 +71,7 @@ export function LoginScreen({
             onChangeText={setEmail}
             autoCapitalize="none"
             keyboardType="email-address"
-            placeholder="Email"
+            placeholder="Địa chỉ email"
             placeholderTextColor="#98a2b3"
           />
           <TextInput
@@ -75,7 +79,7 @@ export function LoginScreen({
             value={password}
             onChangeText={setPassword}
             secureTextEntry
-            placeholder="Password"
+            placeholder="Mật khẩu"
             placeholderTextColor="#98a2b3"
           />
 
@@ -86,7 +90,7 @@ export function LoginScreen({
           ) : null}
 
           <Pressable
-            style={styles.primaryButton}
+            style={[styles.primaryButton, loading ? styles.buttonDisabled : null]}
             onPress={() => void onSubmit({ fullName, email, password })}
             disabled={loading}
           >
@@ -94,7 +98,7 @@ export function LoginScreen({
               <ActivityIndicator color="#fcfcfd" />
             ) : (
               <Text style={styles.primaryButtonText}>
-                {mode === "login" ? "Sign in" : "Create account"}
+                {mode === "login" ? "Đăng nhập" : "Tạo tài khoản"}
               </Text>
             )}
           </Pressable>
@@ -146,7 +150,7 @@ const styles = StyleSheet.create({
     fontWeight: "800",
   },
   title: {
-    fontSize: 28,
+    fontSize: 26,
     lineHeight: 32,
     color: "#101828",
     fontWeight: "900",
@@ -208,6 +212,9 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     paddingVertical: 14,
     alignItems: "center",
+  },
+  buttonDisabled: {
+    opacity: 0.7,
   },
   primaryButtonText: {
     color: "#fcfcfd",

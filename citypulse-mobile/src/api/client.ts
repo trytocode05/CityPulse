@@ -2,6 +2,8 @@ import { Platform } from "react-native";
 
 export type Severity = "LOW" | "MEDIUM" | "HIGH" | "CRITICAL";
 export type Role = "CITIZEN" | "MODERATOR" | "OFFICIAL" | "ADMIN";
+export type SlaStatus = "ON_TRACK" | "AT_RISK" | "BREACHED" | "MET";
+export type ImageRole = "BEFORE_EVIDENCE" | "AFTER_PROOF";
 
 export type AuthSession = {
   token: string;
@@ -9,6 +11,9 @@ export type AuthSession = {
   fullName: string;
   email: string;
   role: Role;
+  phone?: string | null;
+  avatarUrl?: string | null;
+  civicXp?: number | null;
 };
 
 export type RegisterInput = {
@@ -20,6 +25,36 @@ export type RegisterInput = {
 export type LoginInput = {
   email: string;
   password: string;
+};
+
+export type UpdateProfileInput = {
+  fullName: string;
+  phone?: string | null;
+  avatarUrl?: string | null;
+};
+
+export type ChangePasswordInput = {
+  currentPassword: string;
+  newPassword: string;
+};
+
+export type IncidentImage = {
+  id: string;
+  imageUrl: string;
+  originalFilename: string | null;
+  contentType: string | null;
+  sizeBytes: number;
+  aiCategory: string | null;
+  aiSeverity: Severity | null;
+  aiConfidence: number | null;
+  displayOrder: number;
+  createdAt: string;
+  imageRole?: ImageRole | string | null;
+  imageWidth?: number | null;
+  imageHeight?: number | null;
+  aiDetectionsJson?: string | null;
+  aiModelVersion?: string | null;
+  aiLatencyMs?: number | null;
 };
 
 export type Incident = {
@@ -43,19 +78,13 @@ export type Incident = {
   images?: IncidentImage[];
   votes: number;
   comments: number;
-};
-
-export type IncidentImage = {
-  id: string;
-  imageUrl: string;
-  originalFilename: string | null;
-  contentType: string | null;
-  sizeBytes: number;
-  aiCategory: string | null;
-  aiSeverity: Severity | null;
-  aiConfidence: number | null;
-  displayOrder: number;
-  createdAt: string;
+  slaDueAt?: string | null;
+  slaStatus?: SlaStatus | string | null;
+  reopenCount?: number | null;
+  citizenVerified?: boolean | null;
+  citizenVerifiedAt?: string | null;
+  citizenVerificationNote?: string | null;
+  updatedAt?: string | null;
 };
 
 export type StatusHistoryEntry = {
@@ -66,6 +95,39 @@ export type StatusHistoryEntry = {
   createdAt: string;
   changedById: string | null;
   changedByName: string | null;
+};
+
+export type VoteResult = {
+  votes: number;
+  status: string;
+};
+
+export type CommentAttachment = {
+  id: string;
+  type: "IMAGE" | "ICON" | string;
+  mediaUrl: string | null;
+  icon: string | null;
+  originalFilename: string | null;
+  contentType: string | null;
+  sizeBytes: number;
+};
+
+export type CommentReactionSummary = {
+  reactionType: string;
+  count: number;
+  reactedByCurrentUser: boolean;
+};
+
+export type CommentItem = {
+  id: string;
+  authorId: string;
+  authorName: string;
+  authorAvatarUrl?: string | null;
+  parentCommentId?: string | null;
+  body: string;
+  createdAt: string;
+  attachments?: CommentAttachment[];
+  reactions?: CommentReactionSummary[];
 };
 
 export type NotificationItem = {
@@ -102,6 +164,11 @@ export type AiDetectionResponse = {
   confidence: number;
   summary: string;
   detections: AiDetection[];
+  imageWidth?: number | null;
+  imageHeight?: number | null;
+  modelVersion?: string | null;
+  inferenceMs?: number | null;
+  mockMode?: boolean | null;
 };
 
 export type CreateIncidentInput = {
@@ -117,24 +184,52 @@ export type CreateIncidentInput = {
     uri: string;
     name: string;
     type: string;
+    width?: number | null;
+    height?: number | null;
   } | null;
   aiCategory?: string | null;
   aiSeverity?: Severity | null;
   aiConfidence?: number | null;
+  aiDetectionsJson?: string | null;
+  imageWidth?: number | null;
+  imageHeight?: number | null;
+};
+
+export type GamificationBadge = {
+  code?: string;
+  name?: string;
+  title?: string;
+  description?: string;
+  icon?: string;
+  earned?: boolean;
+  earnedAt?: string | null;
+};
+
+export type GamificationProfile = {
+  userId: string;
+  fullName: string;
+  civicXp: number;
+  rank: string | number;
+  badges: GamificationBadge[];
+  reportsCount: number;
+  votesCount: number;
+  verificationsCount: number;
 };
 
 export class ApiError extends Error {
   readonly status: number;
+  readonly isNetworkError: boolean;
 
-  constructor(message: string, status: number) {
+  constructor(message: string, status: number, isNetworkError = false) {
     super(message);
     this.name = "ApiError";
     this.status = status;
+    this.isNetworkError = isNetworkError;
   }
 }
 
 type RequestOptions = {
-  method?: "GET" | "POST" | "PATCH";
+  method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   token?: string | null;
   body?: BodyInit | null;
   headers?: HeadersInit;
@@ -143,9 +238,94 @@ type RequestOptions = {
 const DEFAULT_API_BASE_URL =
   Platform.OS === "android" ? "http://10.0.2.2:8080" : "http://localhost:8080";
 
-function getApiBaseUrl(): string {
+export function getApiBaseUrl(): string {
   const value = process.env.EXPO_PUBLIC_API_BASE_URL?.trim();
   return value && value.length > 0 ? value.replace(/\/$/, "") : DEFAULT_API_BASE_URL;
+}
+
+export function resolveMediaUrl(pathOrUrl: string | null | undefined): string | null {
+  if (!pathOrUrl) {
+    return null;
+  }
+  const trimmed = pathOrUrl.trim();
+  if (!trimmed) {
+    return null;
+  }
+  if (/^https?:\/\//i.test(trimmed) || trimmed.startsWith("file://") || trimmed.startsWith("data:")) {
+    return trimmed;
+  }
+  const normalizedPath = trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
+  return `${getApiBaseUrl()}${normalizedPath}`;
+}
+
+export function isOfflineOrNetworkError(error: unknown): boolean {
+  if (error instanceof ApiError) {
+    return error.isNetworkError || error.status === 0 || error.status >= 502;
+  }
+  if (error instanceof TypeError) {
+    return true;
+  }
+  return false;
+}
+
+function formatHttpStatusFallback(status: number): string {
+  switch (status) {
+    case 400:
+      return "Dữ liệu gửi lên không hợp lệ. Vui lòng kiểm tra lại.";
+    case 401:
+      return "Phiên đăng nhập đã hết hạn hoặc thông tin chưa đúng. Vui lòng đăng nhập lại.";
+    case 403:
+      return "Bạn không có quyền thực hiện thao tác này hoặc tài khoản đang bị khóa.";
+    case 404:
+      return "Không tìm thấy dữ liệu yêu cầu.";
+    case 409:
+      return "Dữ liệu bị trùng hoặc xung đột trạng thái xử lý.";
+    case 413:
+      return "Tệp ảnh quá lớn. Vui lòng chọn ảnh nhẹ hơn.";
+    case 429:
+      return "Bạn thao tác quá nhanh. Vui lòng thử lại sau giây lát.";
+    default:
+      return status >= 500
+        ? `Máy chủ đang gặp sự cố (mã ${status}). Vui lòng thử lại sau.`
+        : `Yêu cầu thất bại (mã ${status}).`;
+  }
+}
+
+async function parseErrorMessage(response: Response): Promise<string> {
+  try {
+    const raw = await response.text();
+    if (!raw.trim()) {
+      return formatHttpStatusFallback(response.status);
+    }
+    const payload = JSON.parse(raw) as { message?: string; error?: string };
+    const message = payload.message?.trim() || payload.error?.trim();
+    if (!message) {
+      return formatHttpStatusFallback(response.status);
+    }
+    return localizeKnownServerMessage(message, response.status);
+  } catch {
+    return formatHttpStatusFallback(response.status);
+  }
+}
+
+function localizeKnownServerMessage(message: string, status: number): string {
+  const lower = message.toLowerCase();
+  if (lower.includes("bad credentials") || lower.includes("invalid email or password")) {
+    return "Email hoặc mật khẩu không chính xác.";
+  }
+  if (lower.includes("email already")) {
+    return "Email này đã được đăng ký trước đó.";
+  }
+  if (lower.includes("disabled") || lower.includes("inactive") || lower.includes("banned")) {
+    return "Tài khoản của bạn đã bị vô hiệu hóa. Vui lòng liên hệ quản trị viên.";
+  }
+  if (lower.includes("please sign in")) {
+    return "Vui lòng đăng nhập để tiếp tục.";
+  }
+  if (status === 401 && lower.includes("unauthorized")) {
+    return "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.";
+  }
+  return message;
 }
 
 async function requestJson<T>(path: string, options: RequestOptions = {}): Promise<T> {
@@ -159,26 +339,35 @@ async function requestJson<T>(path: string, options: RequestOptions = {}): Promi
     requestHeaders.set("Authorization", `Bearer ${token}`);
   }
 
-  const response = await fetch(`${getApiBaseUrl()}${path}`, {
-    method,
-    headers: requestHeaders,
-    body,
-  });
+  let response: Response;
+  try {
+    response = await fetch(`${getApiBaseUrl()}${path}`, {
+      method,
+      headers: requestHeaders,
+      body,
+    });
+  } catch {
+    throw new ApiError(
+      "Không thể kết nối tới máy chủ CityPulse. Kiểm tra mạng hoặc địa chỉ API.",
+      0,
+      true,
+    );
+  }
 
   if (!response.ok) {
     throw new ApiError(await parseErrorMessage(response), response.status);
   }
 
-  return (await response.json()) as T;
-}
-
-async function parseErrorMessage(response: Response): Promise<string> {
-  try {
-    const payload = (await response.json()) as { message?: string };
-    return payload.message?.trim() || `Request failed with status ${response.status}`;
-  } catch {
-    return `Request failed with status ${response.status}`;
+  if (response.status === 204) {
+    return undefined as T;
   }
+
+  const text = await response.text();
+  if (!text.trim()) {
+    return undefined as T;
+  }
+
+  return JSON.parse(text) as T;
 }
 
 export function login(input: LoginInput): Promise<AuthSession> {
@@ -195,6 +384,29 @@ export function register(input: RegisterInput): Promise<AuthSession> {
   });
 }
 
+export function getMe(token: string): Promise<AuthSession> {
+  return requestJson<AuthSession>("/api/auth/me", { token });
+}
+
+export function updateProfile(input: UpdateProfileInput, token: string): Promise<AuthSession> {
+  return requestJson<AuthSession>("/api/auth/profile", {
+    method: "PUT",
+    token,
+    body: JSON.stringify(input),
+  });
+}
+
+export function changePassword(
+  input: ChangePasswordInput,
+  token: string,
+): Promise<{ message?: string } | void> {
+  return requestJson<{ message?: string } | void>("/api/auth/change-password", {
+    method: "POST",
+    token,
+    body: JSON.stringify(input),
+  });
+}
+
 export function getPublicIncidents(): Promise<Incident[]> {
   return requestJson<Incident[]>("/api/incidents");
 }
@@ -205,6 +417,10 @@ export function getMyIncidents(token: string): Promise<Incident[]> {
 
 export function getIncident(id: string): Promise<Incident> {
   return requestJson<Incident>(`/api/incidents/${id}`);
+}
+
+export function getIncidentDetail(id: string): Promise<Incident> {
+  return getIncident(id);
 }
 
 export function getIncidentHistory(id: string): Promise<StatusHistoryEntry[]> {
@@ -222,6 +438,60 @@ export function getNearbyIncidents(
     radiusMeters: String(radiusMeters),
   });
   return requestJson<Incident[]>(`/api/incidents/nearby?${params.toString()}`);
+}
+
+export function checkDuplicates(
+  latitude: number,
+  longitude: number,
+  category?: string,
+  radiusMeters = 150,
+): Promise<Incident[]> {
+  const params = new URLSearchParams({
+    latitude: String(latitude),
+    longitude: String(longitude),
+    radiusMeters: String(radiusMeters),
+  });
+  if (category) {
+    params.set("category", category);
+  }
+  return requestJson<Incident[]>(`/api/incidents/duplicates?${params.toString()}`);
+}
+
+export function voteIncident(incidentId: string, token: string): Promise<VoteResult> {
+  return requestJson<VoteResult>(`/api/incidents/${incidentId}/votes`, {
+    method: "POST",
+    token,
+  });
+}
+
+export function listComments(incidentId: string, token?: string | null): Promise<CommentItem[]> {
+  return requestJson<CommentItem[]>(`/api/incidents/${incidentId}/comments`, {
+    token: token ?? null,
+  });
+}
+
+export function addComment(
+  incidentId: string,
+  input: { body: string; parentCommentId?: string | null; icon?: string | null },
+  token: string,
+): Promise<CommentItem> {
+  return requestJson<CommentItem>(`/api/incidents/${incidentId}/comments`, {
+    method: "POST",
+    token,
+    body: JSON.stringify(input),
+  });
+}
+
+export function verifyResolution(
+  incidentId: string,
+  input: { confirmed: boolean; note?: string | null },
+  token: string,
+): Promise<Incident> {
+  return requestJson<Incident>(`/api/incidents/${incidentId}/verify-resolution`, {
+    method: "POST",
+    token,
+    body: JSON.stringify(input),
+  });
 }
 
 export function detectIncidentImage(
@@ -257,8 +527,21 @@ export function createIncident(input: CreateIncidentInput, token: string): Promi
   if (input.aiConfidence !== null && input.aiConfidence !== undefined) {
     form.append("aiConfidence", String(input.aiConfidence));
   }
+  if (input.aiDetectionsJson) {
+    form.append("aiDetectionsJson", input.aiDetectionsJson);
+  }
+  if (input.imageWidth) {
+    form.append("imageWidth", String(input.imageWidth));
+  }
+  if (input.imageHeight) {
+    form.append("imageHeight", String(input.imageHeight));
+  }
   if (input.image) {
-    form.append("images", input.image as never);
+    form.append("images", {
+      uri: input.image.uri,
+      name: input.image.name,
+      type: input.image.type,
+    } as never);
   }
 
   return requestJson<Incident>("/api/incidents", {
@@ -281,4 +564,26 @@ export function markNotificationRead(id: string, token: string): Promise<Notific
     method: "PATCH",
     token,
   });
+}
+
+export function markAllNotificationsRead(token: string): Promise<unknown> {
+  return requestJson<unknown>("/api/notifications/read-all", {
+    method: "PATCH",
+    token,
+  });
+}
+
+export function registerPushDevice(
+  input: { platform: "EXPO" | "WEB"; pushToken: string },
+  token: string,
+): Promise<unknown> {
+  return requestJson<unknown>("/api/notifications/devices", {
+    method: "POST",
+    token,
+    body: JSON.stringify(input),
+  });
+}
+
+export function getMyGamification(token: string): Promise<GamificationProfile> {
+  return requestJson<GamificationProfile>("/api/gamification/me", { token });
 }
