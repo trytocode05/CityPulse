@@ -30,6 +30,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -57,6 +58,9 @@ class AuthServiceTest {
 
   @Mock
   private NotificationDispatchService notificationDispatch;
+
+  @Mock
+  private RevokedTokenRepository revokedTokens;
 
   @InjectMocks
   private AuthService authService;
@@ -201,6 +205,42 @@ class AuthServiceTest {
         new ChangePasswordRequest("old-pass", "newPassword123"));
     assertThat(res.get("message")).isNotBlank();
     assertThat(user.getPasswordHash()).isEqualTo("new-hashed");
+    assertThat(user.getTokenVersion()).isEqualTo(1);
+  }
+
+  @Test
+  void logoutRevokesTokenJtiAndLogoutAllIncrementsTokenVersion() {
+    JwtService realJwt = new JwtService("test-jwt-secret-key-at-least-32-bytes-long-for-hmac", 60);
+    User user = user("user@example.com");
+    ReflectionTestUtils.setField(user, "id", UUID.randomUUID());
+    String token = realJwt.issue(user);
+    when(users.findByEmailIgnoreCase("user@example.com")).thenReturn(Optional.of(user));
+    when(revokedTokens.existsById(any())).thenReturn(false);
+
+    AuthService service = new AuthService(
+        users, passwordEncoder, realJwt, socialAuthService,
+        resetTokens, mediaStorage, notificationDispatch, null, null, revokedTokens);
+
+    Map<String, String> logoutRes = service.logout("user@example.com", "Bearer " + token);
+    assertThat(logoutRes.get("message")).isEqualTo("Đã đăng xuất thành công");
+    ArgumentCaptor<RevokedToken> revokedCaptor = ArgumentCaptor.forClass(RevokedToken.class);
+    verify(revokedTokens).save(revokedCaptor.capture());
+    assertThat(revokedCaptor.getValue().getJti()).isNotBlank();
+    assertThat(revokedCaptor.getValue().getUser()).isSameAs(user);
+
+    Map<String, String> logoutAllRes = service.logoutAll("user@example.com");
+    assertThat(logoutAllRes.get("message")).isEqualTo("Đã đăng xuất khỏi tất cả thiết bị");
+    assertThat(user.getTokenVersion()).isEqualTo(1);
+    verify(users).save(user);
+
+    // Concurrent duplicate logout is idempotent
+    when(revokedTokens.save(any(RevokedToken.class))).thenThrow(new DataIntegrityViolationException("dup jti"));
+    Map<String, String> dupLogoutRes = service.logout("user@example.com", "Bearer " + token);
+    assertThat(dupLogoutRes.get("message")).isEqualTo("Đã đăng xuất thành công");
+
+    // Scheduled purge deletes expired revoked tokens
+    when(revokedTokens.deleteByExpiresAtBefore(any(Instant.class))).thenReturn(3L);
+    assertThat(service.purgeExpiredRevokedTokens()).isEqualTo(3L);
   }
 
   @Test
@@ -242,6 +282,7 @@ class AuthServiceTest {
     Map<String, String> res = authService.resetPassword(new ResetPasswordRequest(rawToken, "newSecurePass1"));
     assertThat(res.get("message")).isNotBlank();
     assertThat(user.getPasswordHash()).isEqualTo("reset-hashed");
+    assertThat(user.getTokenVersion()).isEqualTo(1);
     assertThat(token.getUsedAt()).isNotNull();
 
     assertThatThrownBy(() -> authService.resetPassword(new ResetPasswordRequest(rawToken, "anotherPass1")))

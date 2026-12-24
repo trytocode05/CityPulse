@@ -13,6 +13,7 @@ import com.citypulse.config.JwtAuthenticationFilter;
 import com.citypulse.config.RateLimitingFilter;
 import com.citypulse.config.SecurityConfig;
 import com.citypulse.auth.JwtService;
+import com.citypulse.auth.RevokedTokenRepository;
 import com.citypulse.common.GlobalExceptionHandler;
 import com.citypulse.incidents.IncidentController;
 import com.citypulse.incidents.IncidentService;
@@ -62,6 +63,9 @@ class ControllerBoundaryRegressionWebMvcTest {
 
   @MockBean
   private UserRepository users;
+
+  @MockBean
+  private RevokedTokenRepository revokedTokens;
 
   @MockBean
   private IncidentService incidentService;

@@ -8,6 +8,7 @@ import com.citypulse.notifications.NotificationDispatchService;
 import com.citypulse.users.AuthProvider;
 import com.citypulse.users.User;
 import com.citypulse.users.UserRepository;
+import io.jsonwebtoken.Claims;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -17,7 +18,10 @@ import java.util.Base64;
 import java.util.HexFormat;
 import java.util.Map;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -37,13 +41,37 @@ public class AuthService {
   private final NotificationDispatchService notificationDispatch;
   private final AuthProperties authProperties;
   private final MailProperties mailProperties;
+  private final RevokedTokenRepository revokedTokens;
 
   public AuthService(
       UserRepository users,
       PasswordEncoder passwordEncoder,
       JwtService jwtService,
       SocialAuthService socialAuthService) {
-    this(users, passwordEncoder, jwtService, socialAuthService, null, null, null, null, null);
+    this(users, passwordEncoder, jwtService, socialAuthService, null, null, null, null, null, null);
+  }
+
+  public AuthService(
+      UserRepository users,
+      PasswordEncoder passwordEncoder,
+      JwtService jwtService,
+      SocialAuthService socialAuthService,
+      PasswordResetTokenRepository resetTokens,
+      MediaStorageService mediaStorage,
+      NotificationDispatchService notificationDispatch,
+      AuthProperties authProperties,
+      MailProperties mailProperties) {
+    this(
+        users,
+        passwordEncoder,
+        jwtService,
+        socialAuthService,
+        resetTokens,
+        mediaStorage,
+        notificationDispatch,
+        authProperties,
+        mailProperties,
+        null);
   }
 
   @Autowired
@@ -56,7 +84,8 @@ public class AuthService {
       MediaStorageService mediaStorage,
       NotificationDispatchService notificationDispatch,
       AuthProperties authProperties,
-      MailProperties mailProperties) {
+      MailProperties mailProperties,
+      RevokedTokenRepository revokedTokens) {
     this.users = users;
     this.passwordEncoder = passwordEncoder;
     this.jwtService = jwtService;
@@ -66,6 +95,7 @@ public class AuthService {
     this.notificationDispatch = notificationDispatch;
     this.authProperties = authProperties;
     this.mailProperties = mailProperties;
+    this.revokedTokens = revokedTokens;
   }
 
   @Transactional
@@ -174,9 +204,54 @@ public class AuthService {
       throw new ApiException(HttpStatus.BAD_REQUEST, "Mật khẩu hiện tại không chính xác");
     }
     user.setPasswordHash(passwordEncoder.encode(request.newPassword()));
+    user.setTokenVersion(user.getTokenVersion() + 1);
     user.setUpdatedAt(Instant.now());
     users.save(user);
     return Map.of("message", "Đã cập nhật mật khẩu thành công");
+  }
+
+  public Map<String, String> logout(String email, String authorizationHeader) {
+    User user = users.findByEmailIgnoreCase(email)
+        .orElseThrow(() -> new ApiException(HttpStatus.UNAUTHORIZED, "User not found"));
+    if (authorizationHeader != null && authorizationHeader.startsWith("Bearer ")) {
+      String token = authorizationHeader.substring(7).trim();
+      Claims claims = jwtService.parseSafely(token).orElse(null);
+      String jti = jwtService.extractJti(claims);
+      if (revokedTokens != null && jti != null && !revokedTokens.existsById(jti)) {
+        Instant expiresAt = jwtService.extractExpiration(claims);
+        RevokedToken revoked = new RevokedToken();
+        revoked.setJti(jti);
+        revoked.setUser(user);
+        revoked.setExpiresAt(expiresAt == null ? Instant.now().plusSeconds(3600) : expiresAt);
+        try {
+          revokedTokens.save(revoked);
+        } catch (DataIntegrityViolationException ignored) {
+          // Concurrent logout with the same token JTI is idempotent.
+        }
+      }
+    }
+    SecurityContextHolder.clearContext();
+    return Map.of("message", "Đã đăng xuất thành công");
+  }
+
+  @Scheduled(fixedDelayString = "${app.auth.revoked-cleanup-interval-ms:3600000}")
+  @Transactional
+  public long purgeExpiredRevokedTokens() {
+    if (revokedTokens == null) {
+      return 0L;
+    }
+    return revokedTokens.deleteByExpiresAtBefore(Instant.now());
+  }
+
+  @Transactional
+  public Map<String, String> logoutAll(String email) {
+    User user = users.findByEmailIgnoreCase(email)
+        .orElseThrow(() -> new ApiException(HttpStatus.UNAUTHORIZED, "User not found"));
+    user.setTokenVersion(user.getTokenVersion() + 1);
+    user.setUpdatedAt(Instant.now());
+    users.save(user);
+    SecurityContextHolder.clearContext();
+    return Map.of("message", "Đã đăng xuất khỏi tất cả thiết bị");
   }
 
   @Transactional
@@ -234,6 +309,7 @@ public class AuthService {
       throw new ApiException(HttpStatus.FORBIDDEN, "Account has been disabled");
     }
     user.setPasswordHash(passwordEncoder.encode(request.newPassword()));
+    user.setTokenVersion(user.getTokenVersion() + 1);
     user.setUpdatedAt(Instant.now());
     users.save(user);
 

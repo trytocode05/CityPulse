@@ -182,6 +182,7 @@ class AdminOpsAndOutboxTest {
 
     var res = userService.updateActive(citizenId, false, "admin@citypulse.vn");
     assertThat(res.active()).isFalse();
+    assertThat(citizen.getTokenVersion()).isEqualTo(1);
     verify(auditLogService).record(
         eq(admin),
         eq(null),

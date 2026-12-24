@@ -49,6 +49,7 @@ public class UserService {
         .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "User not found"));
     Role oldRole = user.getRole();
     user.setRole(role);
+    user.setTokenVersion(user.getTokenVersion() + 1);
     user.setUpdatedAt(Instant.now());
     users.save(user);
     recordAudit(
@@ -68,6 +69,9 @@ public class UserService {
       throw new ApiException(HttpStatus.BAD_REQUEST, "Cannot disable your own admin account");
     }
     user.setActive(active);
+    if (!active) {
+      user.setTokenVersion(user.getTokenVersion() + 1);
+    }
     user.setUpdatedAt(Instant.now());
     users.save(user);
     recordAudit(

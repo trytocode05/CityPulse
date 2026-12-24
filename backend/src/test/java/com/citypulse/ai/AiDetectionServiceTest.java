@@ -24,7 +24,8 @@ class AiDetectionServiceTest {
     props.setFallbackToMock(true);
 
     AiDetectionService service = new AiDetectionService(props, objectMapper);
-    MockMultipartFile file = new MockMultipartFile("image", "flood-street.jpg", "image/jpg", new byte[] {1, 2, 3, 4});
+    MockMultipartFile file = new MockMultipartFile(
+        "image", "flood-street.jpg", "image/jpg", new byte[] {(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, (byte) 0xE0});
 
     AiDetectionResponse response = service.detect(file);
 
@@ -56,7 +57,9 @@ class AiDetectionServiceTest {
       props.setServiceUrl("http://127.0.0.1:" + server.getAddress().getPort());
 
       AiDetectionService service = new AiDetectionService(props, objectMapper);
-      MockMultipartFile file = new MockMultipartFile("image", "trash-bin.png", "image/png", new byte[] {5, 6, 7});
+      MockMultipartFile file = new MockMultipartFile(
+          "image", "trash-bin.png", "image/png",
+          new byte[] {(byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A});
 
       AiDetectionResponse response = service.detect(file);
       assertThat(response.category()).isEqualTo("garbage");
@@ -86,7 +89,14 @@ class AiDetectionServiceTest {
         .extracting("status")
         .isEqualTo(HttpStatus.BAD_REQUEST);
 
-    MockMultipartFile valid = new MockMultipartFile("image", "road.jpg", "image/jpeg", new byte[] {1, 2, 3});
+    MockMultipartFile spoofedBytes = new MockMultipartFile("image", "fake.jpg", "image/jpeg", new byte[] {1, 2, 3});
+    assertThatThrownBy(() -> service.detect(spoofedBytes))
+        .isInstanceOf(ApiException.class)
+        .extracting("status")
+        .isEqualTo(HttpStatus.BAD_REQUEST);
+
+    MockMultipartFile valid = new MockMultipartFile(
+        "image", "road.jpg", "image/jpeg", new byte[] {(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, (byte) 0xE0});
     assertThatThrownBy(() -> service.detect(valid))
         .isInstanceOf(ApiException.class)
         .extracting("status")

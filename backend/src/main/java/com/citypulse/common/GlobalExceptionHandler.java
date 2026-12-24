@@ -14,6 +14,7 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.server.ResponseStatusException;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 @RestControllerAdvice
 public class GlobalExceptionHandler {
@@ -72,6 +73,13 @@ public class GlobalExceptionHandler {
         HttpStatus.PAYLOAD_TOO_LARGE,
         "Ảnh tải lên vượt quá giới hạn 16 MB. Vui lòng chọn ảnh nhỏ hơn.",
         request);
+  }
+
+  @ExceptionHandler(NoResourceFoundException.class)
+  ResponseEntity<ErrorResponse> handleNoResourceFound(
+      NoResourceFoundException exception,
+      HttpServletRequest request) {
+    return response(HttpStatus.NOT_FOUND, "Resource not found", request);
   }
 
   @ExceptionHandler(Exception.class)

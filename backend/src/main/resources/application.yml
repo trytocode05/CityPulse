@@ -37,12 +37,13 @@ app:
     secret: ${JWT_SECRET:change-this-development-secret-change-this-development-secret}
     expiration-minutes: ${JWT_EXPIRATION_MINUTES:1440}
   auth:
-    expose-dev-reset-token: ${AUTH_EXPOSE_DEV_RESET_TOKEN:true}
+    expose-dev-reset-token: ${AUTH_EXPOSE_DEV_RESET_TOKEN:false}
     reset-token-ttl-minutes: ${AUTH_RESET_TOKEN_TTL_MINUTES:30}
   rate-limit:
     enabled: ${RATE_LIMIT_ENABLED:true}
     requests-per-window: ${RATE_LIMIT_REQUESTS_PER_WINDOW:60}
     window-seconds: ${RATE_LIMIT_WINDOW_SECONDS:60}
+    trust-forwarded-headers: ${RATE_LIMIT_TRUST_FORWARDED_HEADERS:false}
   ai-detection:
     enabled: ${AI_DETECTION_ENABLED:true}
     service-url: ${AI_DETECTION_SERVICE_URL:http://localhost:8090}
@@ -74,7 +75,14 @@ app:
     default-country-name: ${GEOCODING_COUNTRY_NAME:Việt Nam}
     default-city: ${GEOCODING_DEFAULT_CITY:Hà Nội}
     max-results: ${GEOCODING_MAX_RESULTS:8}
+  routing:
+    osrm-base-url: ${OSRM_BASE_URL:https://router.project-osrm.org}
   seed-admin:
     email: ${ADMIN_EMAIL:}
     password: ${ADMIN_PASSWORD:}
     full-name: ${ADMIN_FULL_NAME:CityPulse Admin}
+
+management:
+  health:
+    mail:
+      enabled: ${MAIL_ENABLED:false}

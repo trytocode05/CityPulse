@@ -1,6 +1,8 @@
 package com.citypulse.incidents;
 
 import com.citypulse.common.ApiException;
+import com.citypulse.watchlist.WatchStatusResponse;
+import com.citypulse.watchlist.WatchlistService;
 import jakarta.validation.ConstraintViolation;
 import jakarta.validation.Valid;
 import jakarta.validation.Validation;
@@ -12,6 +14,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
@@ -35,15 +38,34 @@ import org.springframework.web.multipart.MultipartFile;
 public class IncidentController {
   private final IncidentService incidentService;
   private final Validator validator;
+  private final WatchlistService watchlistService;
 
   public IncidentController(IncidentService incidentService) {
-    this(incidentService, Validation.buildDefaultValidatorFactory().getValidator());
+    this(incidentService, Validation.buildDefaultValidatorFactory().getValidator(), (WatchlistService) null);
+  }
+
+  public IncidentController(IncidentService incidentService, Validator validator) {
+    this(incidentService, validator, (WatchlistService) null);
+  }
+
+  public IncidentController(
+      IncidentService incidentService,
+      Validator validator,
+      WatchlistService watchlistService) {
+    this.incidentService = incidentService;
+    this.validator = validator == null ? Validation.buildDefaultValidatorFactory().getValidator() : validator;
+    this.watchlistService = watchlistService;
   }
 
   @Autowired
-  public IncidentController(IncidentService incidentService, Validator validator) {
-    this.incidentService = incidentService;
-    this.validator = validator == null ? Validation.buildDefaultValidatorFactory().getValidator() : validator;
+  public IncidentController(
+      IncidentService incidentService,
+      Validator validator,
+      ObjectProvider<WatchlistService> watchlistServiceProvider) {
+    this(
+        incidentService,
+        validator,
+        watchlistServiceProvider == null ? null : watchlistServiceProvider.getIfAvailable());
   }
 
   @GetMapping
@@ -76,6 +98,43 @@ public class IncidentController {
   @GetMapping("/mine")
   List<IncidentResponse> mine(Principal principal) {
     return incidentService.listMine(principal.getName());
+  }
+
+  @GetMapping("/watched")
+  List<IncidentResponse> watched(Principal principal) {
+    if (watchlistService == null) {
+      return List.of();
+    }
+    return watchlistService.listWatchedIncidents(principal.getName());
+  }
+
+  @GetMapping("/civic-insights")
+  CivicInsightsResponse civicInsights() {
+    return incidentService.civicInsights();
+  }
+
+  @GetMapping("/{id}/watch-status")
+  WatchStatusResponse watchStatus(@PathVariable UUID id, Principal principal) {
+    if (watchlistService == null) {
+      throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "Watchlist service is unavailable");
+    }
+    return watchlistService.watchStatus(id, principal.getName());
+  }
+
+  @PostMapping("/{id}/watch")
+  WatchStatusResponse watch(@PathVariable UUID id, Principal principal) {
+    if (watchlistService == null) {
+      throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "Watchlist service is unavailable");
+    }
+    return watchlistService.watchIncident(id, principal.getName());
+  }
+
+  @DeleteMapping("/{id}/watch")
+  WatchStatusResponse unwatch(@PathVariable UUID id, Principal principal) {
+    if (watchlistService == null) {
+      throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "Watchlist service is unavailable");
+    }
+    return watchlistService.unwatchIncident(id, principal.getName());
   }
 
   @GetMapping("/{id}")

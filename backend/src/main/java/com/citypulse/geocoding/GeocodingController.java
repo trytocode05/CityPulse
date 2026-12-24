@@ -31,4 +31,13 @@ public class GeocodingController {
       @RequestParam double longitude) {
     return geocodingService.reverse(latitude, longitude);
   }
+
+  @GetMapping("/route")
+  public RouteResponse route(
+      @RequestParam double fromLat,
+      @RequestParam double fromLon,
+      @RequestParam double toLat,
+      @RequestParam double toLon) {
+    return geocodingService.route(fromLat, fromLon, toLat, toLon);
+  }
 }

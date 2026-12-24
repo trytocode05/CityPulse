@@ -3,11 +3,13 @@ package com.citypulse.auth;
 import jakarta.validation.Valid;
 import java.security.Principal;
 import java.util.Map;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -65,5 +67,17 @@ public class AuthController {
   @PostMapping("/reset-password")
   Map<String, String> resetPassword(@Valid @RequestBody ResetPasswordRequest request) {
     return authService.resetPassword(request);
+  }
+
+  @PostMapping("/logout")
+  Map<String, String> logout(
+      @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorizationHeader,
+      Principal principal) {
+    return authService.logout(principal.getName(), authorizationHeader);
+  }
+
+  @PostMapping("/logout-all")
+  Map<String, String> logoutAll(Principal principal) {
+    return authService.logoutAll(principal.getName());
   }
 }

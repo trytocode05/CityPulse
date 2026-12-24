@@ -88,6 +88,9 @@ public class MediaStorageService {
       String contentType) throws IOException {
     byte[] rawBytes = image.getBytes();
     Dimensions dimensions = readDimensions(rawBytes);
+    if (!"image/webp".equals(contentType) && dimensions == null) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "Invalid or corrupted image content");
+    }
 
     byte[] finalBytes = rawBytes;
     String finalContentType = contentType;
@@ -125,7 +128,53 @@ public class MediaStorageService {
     if (normalized == null || !ALLOWED_CONTENT_TYPES.contains(normalized)) {
       throw new ApiException(HttpStatus.BAD_REQUEST, "Only JPEG, PNG, and WEBP images are supported");
     }
+
+    byte[] bytes;
+    try {
+      bytes = image.getBytes();
+    } catch (IOException exception) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "Unable to read uploaded image", exception);
+    }
+
+    if (!matchesMagicBytes(normalized, bytes)) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "Invalid image file signature");
+    }
     return normalized;
+  }
+
+  private boolean matchesMagicBytes(String contentType, byte[] bytes) {
+    if (bytes == null || bytes.length == 0) {
+      return false;
+    }
+    if (MediaType.IMAGE_JPEG_VALUE.equals(contentType)) {
+      return bytes.length >= 3
+          && (bytes[0] & 0xFF) == 0xFF
+          && (bytes[1] & 0xFF) == 0xD8
+          && (bytes[2] & 0xFF) == 0xFF;
+    }
+    if (MediaType.IMAGE_PNG_VALUE.equals(contentType)) {
+      return bytes.length >= 8
+          && (bytes[0] & 0xFF) == 0x89
+          && bytes[1] == 0x50
+          && bytes[2] == 0x4E
+          && bytes[3] == 0x47
+          && bytes[4] == 0x0D
+          && bytes[5] == 0x0A
+          && bytes[6] == 0x1A
+          && bytes[7] == 0x0A;
+    }
+    if ("image/webp".equals(contentType)) {
+      return bytes.length >= 12
+          && bytes[0] == 'R'
+          && bytes[1] == 'I'
+          && bytes[2] == 'F'
+          && bytes[3] == 'F'
+          && bytes[8] == 'W'
+          && bytes[9] == 'E'
+          && bytes[10] == 'B'
+          && bytes[11] == 'P';
+    }
+    return false;
   }
 
   private String normalizeContentType(String contentType) {

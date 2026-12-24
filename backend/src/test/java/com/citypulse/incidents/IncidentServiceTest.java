@@ -93,12 +93,17 @@ class IncidentServiceTest {
     assertThat(response.resolutionNote()).isEqualTo("Da sua xong");
     assertThat(response.resolvedAt()).isNotNull();
     verify(statusHistory).save(any(StatusHistory.class));
-    verify(notificationService).notifyReporter(
-        incident,
-        com.citypulse.notifications.NotificationType.INCIDENT_STATUS_CHANGED,
-        "Incident status updated",
-        "Your report \"" + incident.getTitle() + "\" is now resolved",
-        "official@citypulse.vn");
+    verify(notificationService).notifyIncidentChangeRecipients(
+        eq(incident),
+        eq(NotificationType.INCIDENT_STATUS_CHANGED),
+        eq("Incident status updated"),
+        eq("Your report \"" + incident.getTitle() + "\" is now resolved"),
+        any(),
+        any(),
+        eq("official@citypulse.vn"),
+        eq(null),
+        eq(null),
+        eq(null));
     verify(realtimeService).publishIncidentChanged(response);
   }
 
@@ -123,7 +128,8 @@ class IncidentServiceTest {
         .isEqualTo(HttpStatus.FORBIDDEN);
 
     verify(statusHistory, never()).save(any(StatusHistory.class));
-    verify(notificationService, never()).notifyReporter(any(), any(), any(), any(), any());
+    verify(notificationService, never()).notifyIncidentChangeRecipients(
+        any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
     verify(realtimeService, never()).publishIncidentChanged(any());
   }
 

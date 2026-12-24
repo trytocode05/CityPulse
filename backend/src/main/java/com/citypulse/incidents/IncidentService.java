@@ -258,11 +258,7 @@ public class IncidentService {
     recordStatusHistory(incident, null, IncidentStatus.REPORTED, "Incident reported by citizen", reporter);
     recordAudit(reporter, incident, "INCIDENT_CREATED", incident.getId(), "Created incident: " + incident.getTitle(), null);
     awardXp(reporter, incident, "REPORT_CREATED", GamificationService.XP_REPORT_CREATED, "Gửi báo cáo sự cố mới");
-    notificationService.notifyOperations(
-        incident,
-        NotificationType.INCIDENT_CREATED,
-        "New incident reported",
-        reporter.getFullName() + " reported: " + incident.getTitle());
+    notificationService.notifyIncidentCreationRecipients(incident, reporter);
     IncidentResponse response = toResponse(incident);
     realtimeService.publishIncidentChanged(response);
     return response;
@@ -362,12 +358,18 @@ public class IncidentService {
         incident.getId(),
         "Status changed from " + oldStatus + " to " + status,
         Map.of("oldStatus", oldStatus.name(), "newStatus", status.name()));
-    notificationService.notifyReporter(
+    String statusMessage = "Your report \"" + incident.getTitle() + "\" is now " + status.name().replace("_", " ").toLowerCase();
+    notificationService.notifyIncidentChangeRecipients(
         incident,
         NotificationType.INCIDENT_STATUS_CHANGED,
         "Incident status updated",
-        "Your report \"" + incident.getTitle() + "\" is now " + status.name().replace("_", " ").toLowerCase(),
-        actorEmail);
+        statusMessage,
+        "Sự cố đang theo dõi đổi trạng thái",
+        "Sự cố \"" + incident.getTitle() + "\" đã chuyển sang trạng thái " + status.name().replace("_", " ").toLowerCase(),
+        actorEmail,
+        null,
+        null,
+        null);
     IncidentResponse response = toResponse(incident);
     realtimeService.publishIncidentChanged(response);
     return response;
@@ -410,12 +412,17 @@ public class IncidentService {
           actor);
       awardXp(incident.getReporter(), incident, "REPORT_RESOLVED", GamificationService.XP_REPORT_RESOLVED,
           "Sự cố đã được xử lý kèm ảnh minh chứng");
-      notificationService.notifyReporter(
+      notificationService.notifyIncidentChangeRecipients(
           incident,
           NotificationType.INCIDENT_STATUS_CHANGED,
           "Incident status updated",
           "Your report \"" + incident.getTitle() + "\" is now resolved",
-          actorEmail);
+          "Sự cố đang theo dõi đã xử lý",
+          "Sự cố \"" + incident.getTitle() + "\" đã được cập nhật ảnh minh chứng hoàn thành",
+          actorEmail,
+          null,
+          null,
+          null);
     }
 
     recordAudit(
@@ -469,14 +476,17 @@ public class IncidentService {
           incident.getId(),
           "Citizen verified incident resolution",
           cleanNote == null ? null : Map.of("note", cleanNote));
-      if (incident.getAssignedTo() != null && !incident.getAssignedTo().getId().equals(actor.getId())) {
-        notificationService.notifyUser(
-            incident.getAssignedTo(),
-            incident,
-            NotificationType.INCIDENT_STATUS_CHANGED,
-            "Người dân đã xác nhận hoàn thành",
-            "Báo cáo \"" + incident.getTitle() + "\" đã được người dân xác nhận xử lý đạt yêu cầu.");
-      }
+      notificationService.notifyIncidentChangeRecipients(
+          incident,
+          NotificationType.INCIDENT_STATUS_CHANGED,
+          "Người dân đã xác nhận hoàn thành",
+          "Báo cáo \"" + incident.getTitle() + "\" đã được người dân xác nhận xử lý đạt yêu cầu.",
+          "Sự cố đang theo dõi đã được xác minh",
+          "Sự cố \"" + incident.getTitle() + "\" đã được người dân xác nhận hoàn thành.",
+          actor.getEmail(),
+          incident.getAssignedTo(),
+          "Người dân đã xác nhận hoàn thành",
+          "Báo cáo \"" + incident.getTitle() + "\" đã được người dân xác nhận xử lý đạt yêu cầu.");
     } else {
       if (incident.getReopenCount() >= 3) {
         throw new ApiException(
@@ -556,18 +566,17 @@ public class IncidentService {
         "Assigned incident to " + assignee.getFullName(),
         Map.of("assignedToId", assignee.getId().toString(), "assignedToEmail", assignee.getEmail()));
 
-    notificationService.notifyUser(
-        assignee,
-        incident,
-        NotificationType.INCIDENT_ASSIGNED,
-        "Incident assigned to you",
-        "You were assigned to handle: " + incident.getTitle());
-    notificationService.notifyReporter(
+    notificationService.notifyIncidentChangeRecipients(
         incident,
         NotificationType.INCIDENT_ASSIGNED,
         "Incident assigned",
         "Your report \"" + incident.getTitle() + "\" was assigned to " + assignee.getFullName(),
-        actorEmail);
+        "Sự cố đang theo dõi đã được phân công",
+        "Sự cố \"" + incident.getTitle() + "\" đã được giao cho " + assignee.getFullName(),
+        actorEmail,
+        assignee,
+        "Incident assigned to you",
+        "You were assigned to handle: " + incident.getTitle());
 
     IncidentResponse response = toResponse(incident);
     realtimeService.publishIncidentChanged(response);
@@ -588,12 +597,17 @@ public class IncidentService {
     recordStatusHistory(incident, IncidentStatus.REPORTED, IncidentStatus.CONFIRMED, "Community vote threshold reached", actor);
     awardXp(incident.getReporter(), incident, "REPORT_CONFIRMED", GamificationService.XP_REPORT_CONFIRMED,
         "Báo cáo đạt ngưỡng xác nhận cộng đồng");
-    notificationService.notifyReporter(
+    notificationService.notifyIncidentChangeRecipients(
         incident,
         NotificationType.INCIDENT_CONFIRMED,
         "Incident confirmed",
         "Your report \"" + incident.getTitle() + "\" reached the community confirmation threshold.",
-        actorEmail);
+        "Sự cố đang theo dõi đã được xác nhận",
+        "Sự cố \"" + incident.getTitle() + "\" đã đạt ngưỡng xác nhận cộng đồng.",
+        actorEmail,
+        null,
+        null,
+        null);
     IncidentResponse response = toResponse(incident);
     realtimeService.publishIncidentChanged(response);
     return response;
@@ -612,6 +626,62 @@ public class IncidentService {
         .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Incident not found"));
   }
 
+  @Transactional(readOnly = true)
+  public CivicInsightsResponse civicInsights() {
+    List<Object[]> summaryRows = incidents.fetchCivicInsightsSummary();
+    long total = 0L;
+    long open = 0L;
+    long resolved = 0L;
+    double avgResolutionHours = 0.0;
+    long resolvedWithinSla = 0L;
+    long recentVerifiedCount = 0L;
+
+    if (summaryRows != null && !summaryRows.isEmpty() && summaryRows.getFirst() != null) {
+      Object[] row = summaryRows.getFirst();
+      total = toLong(row[0]);
+      open = toLong(row[1]);
+      resolved = toLong(row[2]);
+      avgResolutionHours = Math.round(toDouble(row[3]) * 10.0) / 10.0;
+      resolvedWithinSla = toLong(row[4]);
+      recentVerifiedCount = toLong(row[5]);
+    }
+
+    double resolutionRate = total == 0 ? 0.0 : Math.round((resolved * 1000.0) / total) / 10.0;
+    double slaCompliancePercent = resolved == 0
+        ? 100.0
+        : Math.round((resolvedWithinSla * 1000.0) / resolved) / 10.0;
+
+    List<Object[]> hotspotRows = incidents.fetchTopOpenDistrictHotspots();
+    List<CivicInsightsResponse.DistrictHotspot> hotspots = hotspotRows == null
+        ? List.of()
+        : hotspotRows.stream()
+            .filter(row -> row != null && row.length >= 4)
+            .map(row -> new CivicInsightsResponse.DistrictHotspot(
+                row[0] == null ? "Khác" : String.valueOf(row[0]),
+                toLong(row[1]),
+                toLong(row[2]),
+                row[3] == null ? "other" : String.valueOf(row[3])))
+            .toList();
+
+    return new CivicInsightsResponse(
+        total,
+        open,
+        resolved,
+        resolutionRate,
+        avgResolutionHours,
+        slaCompliancePercent,
+        hotspots,
+        recentVerifiedCount);
+  }
+
+  private long toLong(Object value) {
+    return value instanceof Number number ? number.longValue() : 0L;
+  }
+
+  private double toDouble(Object value) {
+    return value instanceof Number number ? number.doubleValue() : 0.0;
+  }
+
   public void publishIncidentChanged(UUID id) {
     realtimeService.publishIncidentChanged(toResponse(find(id)));
   }
@@ -625,7 +695,7 @@ public class IncidentService {
     }
   }
 
-  private IncidentResponse toResponse(Incident incident) {
+  public IncidentResponse toResponse(Incident incident) {
     return IncidentResponse.from(
         incident,
         incidentImages.findByIncidentIdOrderByDisplayOrderAscCreatedAtAsc(incident.getId()).stream()

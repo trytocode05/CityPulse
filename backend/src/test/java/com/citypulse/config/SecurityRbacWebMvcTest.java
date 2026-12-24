@@ -20,6 +20,7 @@ import com.citypulse.auth.AuthController;
 import com.citypulse.auth.AuthResponse;
 import com.citypulse.auth.AuthService;
 import com.citypulse.auth.JwtService;
+import com.citypulse.auth.RevokedTokenRepository;
 import com.citypulse.common.GlobalExceptionHandler;
 import com.citypulse.dashboard.DashboardController;
 import com.citypulse.dashboard.DashboardService;
@@ -28,6 +29,10 @@ import com.citypulse.dashboard.SlaDashboardResponse;
 import com.citypulse.gamification.GamificationController;
 import com.citypulse.gamification.GamificationService;
 import com.citypulse.gamification.LeaderboardResponse;
+import com.citypulse.geocoding.GeocodingController;
+import com.citypulse.geocoding.GeocodingService;
+import com.citypulse.geocoding.RouteResponse;
+import com.citypulse.incidents.CivicInsightsResponse;
 import com.citypulse.incidents.IncidentController;
 import com.citypulse.incidents.IncidentResponse;
 import com.citypulse.incidents.IncidentService;
@@ -39,6 +44,10 @@ import com.citypulse.users.User;
 import com.citypulse.users.UserRepository;
 import com.citypulse.users.UserService;
 import com.citypulse.users.UserSummaryResponse;
+import com.citypulse.watchlist.WatchStatusResponse;
+import com.citypulse.watchlist.WatchedAreaController;
+import com.citypulse.watchlist.WatchedAreaResponse;
+import com.citypulse.watchlist.WatchlistService;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
@@ -62,7 +71,9 @@ import org.springframework.test.web.servlet.MockMvc;
     IncidentController.class,
     AdminController.class,
     DashboardController.class,
-    GamificationController.class
+    GamificationController.class,
+    GeocodingController.class,
+    WatchedAreaController.class
 })
 @Import({
     SecurityConfig.class,
@@ -87,10 +98,19 @@ class SecurityRbacWebMvcTest {
   private UserRepository users;
 
   @MockBean
+  private RevokedTokenRepository revokedTokens;
+
+  @MockBean
   private AuthService authService;
 
   @MockBean
   private IncidentService incidentService;
+
+  @MockBean
+  private WatchlistService watchlistService;
+
+  @MockBean
+  private GeocodingService geocodingService;
 
   @MockBean
   private UserService userService;
@@ -138,21 +158,79 @@ class SecurityRbacWebMvcTest {
     mockMvc.perform(get("/api/incidents/duplicates").param("latitude", "10.77").param("longitude", "106.70"))
         .andExpect(status().isOk());
     mockMvc.perform(get("/api/gamification/leaderboard")).andExpect(status().isOk());
+    when(incidentService.civicInsights())
+        .thenReturn(new CivicInsightsResponse(10, 6, 4, 40.0, 12.0, 87.5, List.of(), 2));
+    mockMvc.perform(get("/api/incidents/civic-insights")).andExpect(status().isOk());
 
-    mockMvc.perform(get("/api/incidents/mine")).andExpect(status().is4xxClientError());
-    mockMvc.perform(get("/api/auth/me")).andExpect(status().is4xxClientError());
+    when(geocodingService.route(21.0285, 105.8542, 21.03, 105.86))
+        .thenReturn(new RouteResponse(500.0, 90.0, "fallback", List.of(), List.of()));
+    mockMvc.perform(get("/api/geocoding/route")
+            .param("fromLat", "21.0285")
+            .param("fromLon", "105.8542")
+            .param("toLat", "21.03")
+            .param("toLon", "105.86"))
+        .andExpect(status().isOk());
+
+    mockMvc.perform(get("/api/incidents/mine")).andExpect(status().isUnauthorized());
+    mockMvc.perform(get("/api/incidents/watched")).andExpect(status().isUnauthorized());
+    mockMvc.perform(get("/api/watch-areas")).andExpect(status().isUnauthorized());
+    mockMvc.perform(get("/api/auth/me")).andExpect(status().isUnauthorized());
+    mockMvc.perform(post("/api/auth/logout")).andExpect(status().isUnauthorized());
     mockMvc.perform(put("/api/auth/profile")
             .contentType(MediaType.APPLICATION_JSON)
             .content("{\"fullName\":\"Test\"}"))
-        .andExpect(status().is4xxClientError());
+        .andExpect(status().isUnauthorized());
+  }
+
+  @Test
+  void revokedAndStaleTokenVersionJwtsAreRejectedWith401() throws Exception {
+    when(revokedTokens.existsById(any())).thenReturn(true);
+    mockMvc.perform(get("/api/auth/me").header("Authorization", "Bearer " + citizenJwt))
+        .andExpect(status().isUnauthorized());
+
+    when(revokedTokens.existsById(any())).thenReturn(false);
+    User bumpedUser = new User();
+    ReflectionTestUtils.setField(bumpedUser, "id", UUID.randomUUID());
+    bumpedUser.setEmail("bumped@citypulse.vn");
+    bumpedUser.setFullName("Bumped");
+    bumpedUser.setRole(Role.CITIZEN);
+    bumpedUser.setActive(true);
+    bumpedUser.setTokenVersion(0);
+    String oldJwt = jwtService.issue(bumpedUser);
+    bumpedUser.setTokenVersion(1);
+    when(users.findByEmailIgnoreCase("bumped@citypulse.vn")).thenReturn(Optional.of(bumpedUser));
+
+    mockMvc.perform(get("/api/auth/me").header("Authorization", "Bearer " + oldJwt))
+        .andExpect(status().isUnauthorized());
+  }
+
+  @Test
+  void authenticatedCitizenCanAccessWatchlistAndWatchAreasAndLogout() throws Exception {
+    when(watchlistService.listWatchedIncidents("citizen@citypulse.vn")).thenReturn(List.of());
+    when(watchlistService.watchIncident(sampleId, "citizen@citypulse.vn"))
+        .thenReturn(new WatchStatusResponse(true, 1L));
+    when(watchlistService.listWatchedAreas("citizen@citypulse.vn"))
+        .thenReturn(List.of(new WatchedAreaResponse(
+            sampleId, "Nhà riêng", "Hoàn Kiếm", null, null, 2000, 3L, Instant.now())));
+    when(authService.logout(eq("citizen@citypulse.vn"), any()))
+        .thenReturn(java.util.Map.of("message", "Đã đăng xuất thành công"));
+
+    mockMvc.perform(get("/api/incidents/watched").header("Authorization", "Bearer " + citizenJwt))
+        .andExpect(status().isOk());
+    mockMvc.perform(post("/api/incidents/" + sampleId + "/watch").header("Authorization", "Bearer " + citizenJwt))
+        .andExpect(status().isOk());
+    mockMvc.perform(get("/api/watch-areas").header("Authorization", "Bearer " + citizenJwt))
+        .andExpect(status().isOk());
+    mockMvc.perform(post("/api/auth/logout").header("Authorization", "Bearer " + citizenJwt))
+        .andExpect(status().isOk());
   }
 
   @Test
   void inactiveUserJwtIsRejectedByJwtAuthenticationFilter() throws Exception {
     mockMvc.perform(get("/api/auth/me").header("Authorization", "Bearer " + bannedJwt))
-        .andExpect(status().is4xxClientError());
+        .andExpect(status().isUnauthorized());
     mockMvc.perform(get("/api/incidents/mine").header("Authorization", "Bearer " + bannedJwt))
-        .andExpect(status().is4xxClientError());
+        .andExpect(status().isUnauthorized());
   }
 
   @Test
@@ -173,6 +251,12 @@ class SecurityRbacWebMvcTest {
         .andExpect(status().isForbidden());
     mockMvc.perform(get("/api/dashboard/sla").header("Authorization", "Bearer " + citizenJwt))
         .andExpect(status().isForbidden());
+    mockMvc.perform(get("/api/dashboard/nonexistent").header("Authorization", "Bearer " + citizenJwt))
+        .andExpect(status().isForbidden());
+    mockMvc.perform(get("/api/dashboard/nonexistent"))
+        .andExpect(status().isUnauthorized());
+    mockMvc.perform(get("/api/dashboard/nonexistent").header("Authorization", "Bearer " + adminJwt))
+        .andExpect(status().isNotFound());
   }
 
   @Test

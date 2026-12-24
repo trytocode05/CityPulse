@@ -46,6 +46,9 @@ public class User {
   @Column(name = "civic_xp", nullable = false)
   private int civicXp = 0;
 
+  @Column(name = "token_version", nullable = false)
+  private int tokenVersion = 0;
+
   @Enumerated(EnumType.STRING)
   @Column(nullable = false)
   private Role role = Role.CITIZEN;
@@ -130,6 +133,14 @@ public class User {
 
   public void setCivicXp(int civicXp) {
     this.civicXp = civicXp;
+  }
+
+  public int getTokenVersion() {
+    return tokenVersion;
+  }
+
+  public void setTokenVersion(int tokenVersion) {
+    this.tokenVersion = tokenVersion;
   }
 
   public Role getRole() {

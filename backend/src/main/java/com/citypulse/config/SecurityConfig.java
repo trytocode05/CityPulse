@@ -1,5 +1,12 @@
 package com.citypulse.config;
 
+import com.citypulse.common.ErrorResponse;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.Arrays;
 import java.util.List;
 import org.springframework.beans.factory.annotation.Value;
@@ -7,6 +14,8 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
@@ -27,7 +36,8 @@ public class SecurityConfig {
   SecurityFilterChain securityFilterChain(
       HttpSecurity http,
       JwtAuthenticationFilter jwtFilter,
-      RateLimitingFilter rateLimitingFilter) throws Exception {
+      RateLimitingFilter rateLimitingFilter,
+      ObjectMapper objectMapper) throws Exception {
     return http
         .csrf(csrf -> csrf.disable())
         .cors(cors -> {})
@@ -35,6 +45,21 @@ public class SecurityConfig {
             .contentSecurityPolicy(csp -> csp.policyDirectives("default-src 'self'"))
             .frameOptions(frame -> frame.sameOrigin()))
         .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+        .exceptionHandling(ex -> ex
+            .authenticationEntryPoint((request, response, authException) ->
+                writeErrorResponse(
+                    response,
+                    request,
+                    HttpStatus.UNAUTHORIZED,
+                    "Yêu cầu đăng nhập để tiếp tục",
+                    objectMapper))
+            .accessDeniedHandler((request, response, accessDeniedException) ->
+                writeErrorResponse(
+                    response,
+                    request,
+                    HttpStatus.FORBIDDEN,
+                    "Bạn không có quyền truy cập tài nguyên này",
+                    objectMapper)))
         .authorizeHttpRequests(auth -> auth
             .requestMatchers(
                 "/api/auth/register",
@@ -48,16 +73,19 @@ public class SecurityConfig {
             .requestMatchers(HttpMethod.GET, "/uploads/**").permitAll()
             .requestMatchers(HttpMethod.GET, "/api/realtime/incidents", "/api/events/stream").permitAll()
             .requestMatchers(HttpMethod.GET, "/api/gamification/leaderboard").permitAll()
-            .requestMatchers(HttpMethod.GET, "/api/incidents/mine").authenticated()
+            .requestMatchers(HttpMethod.GET, "/api/incidents/mine", "/api/incidents/watched").authenticated()
+            .requestMatchers("/api/incidents/*/watch", "/api/incidents/*/watch-status").authenticated()
+            .requestMatchers("/api/watch-areas/**").authenticated()
             .requestMatchers(
                 HttpMethod.GET,
                 "/api/incidents",
-                "/api/incidents/*",
-                "/api/incidents/*/comments",
-                "/api/incidents/*/history",
+                "/api/incidents/civic-insights",
                 "/api/incidents/nearby",
                 "/api/incidents/heatmap",
-                "/api/incidents/duplicates")
+                "/api/incidents/duplicates",
+                "/api/incidents/*",
+                "/api/incidents/*/comments",
+                "/api/incidents/*/history")
             .permitAll()
             .requestMatchers(HttpMethod.GET, "/api/admin/users/assignable")
             .hasAnyRole("MODERATOR", "OFFICIAL", "ADMIN")
@@ -68,10 +96,29 @@ public class SecurityConfig {
             .requestMatchers("/api/admin/incidents/**", "/api/admin/priority-areas", "/api/admin/audit-logs")
             .hasAnyRole("MODERATOR", "OFFICIAL", "ADMIN")
             .requestMatchers("/api/admin/**").hasRole("ADMIN")
+            .requestMatchers("/api/dashboard/**").hasAnyRole("MODERATOR", "OFFICIAL", "ADMIN")
             .anyRequest().authenticated())
         .addFilterBefore(rateLimitingFilter, UsernamePasswordAuthenticationFilter.class)
         .addFilterBefore(jwtFilter, UsernamePasswordAuthenticationFilter.class)
         .build();
+  }
+
+  private void writeErrorResponse(
+      HttpServletResponse response,
+      HttpServletRequest request,
+      HttpStatus status,
+      String message,
+      ObjectMapper objectMapper) throws IOException {
+    ErrorResponse payload = new ErrorResponse(
+        Instant.now(),
+        status.value(),
+        status.getReasonPhrase(),
+        message,
+        request.getRequestURI());
+    response.setStatus(status.value());
+    response.setCharacterEncoding(StandardCharsets.UTF_8.name());
+    response.setContentType(MediaType.APPLICATION_JSON_VALUE);
+    objectMapper.writeValue(response.getWriter(), payload);
   }
 
   @Bean

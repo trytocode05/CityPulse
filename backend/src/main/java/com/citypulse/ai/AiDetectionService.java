@@ -9,6 +9,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Locale;
 import javax.imageio.ImageIO;
@@ -46,6 +47,10 @@ public class AiDetectionService {
       bytes = image.getBytes();
     } catch (IOException exception) {
       throw new ApiException(HttpStatus.BAD_REQUEST, "Unable to read uploaded image", exception);
+    }
+
+    if (hasNonImageDocumentOrScriptSignature(bytes) || !matchesMagicBytes(normalizedContentType, bytes)) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "Invalid image payload signature");
     }
 
     if (!properties.isEnabled()) {
@@ -237,6 +242,57 @@ public class AiDetectionService {
       throw new ApiException(HttpStatus.BAD_REQUEST, "Only JPEG, PNG, and WEBP images are supported");
     }
     return normalized;
+  }
+
+  private boolean matchesMagicBytes(String contentType, byte[] bytes) {
+    if (bytes == null || bytes.length == 0) {
+      return false;
+    }
+    if (MediaType.IMAGE_JPEG_VALUE.equals(contentType)) {
+      return bytes.length >= 3
+          && (bytes[0] & 0xFF) == 0xFF
+          && (bytes[1] & 0xFF) == 0xD8
+          && (bytes[2] & 0xFF) == 0xFF;
+    }
+    if (MediaType.IMAGE_PNG_VALUE.equals(contentType)) {
+      return bytes.length >= 8
+          && (bytes[0] & 0xFF) == 0x89
+          && bytes[1] == 0x50
+          && bytes[2] == 0x4E
+          && bytes[3] == 0x47
+          && bytes[4] == 0x0D
+          && bytes[5] == 0x0A
+          && bytes[6] == 0x1A
+          && bytes[7] == 0x0A;
+    }
+    if ("image/webp".equals(contentType)) {
+      return bytes.length >= 12
+          && bytes[0] == 'R'
+          && bytes[1] == 'I'
+          && bytes[2] == 'F'
+          && bytes[3] == 'F'
+          && bytes[8] == 'W'
+          && bytes[9] == 'E'
+          && bytes[10] == 'B'
+          && bytes[11] == 'P';
+    }
+    return false;
+  }
+
+  private boolean hasNonImageDocumentOrScriptSignature(byte[] bytes) {
+    if (bytes == null || bytes.length == 0) {
+      return false;
+    }
+    int prefixLength = Math.min(bytes.length, 256);
+    String prefix = new String(bytes, 0, prefixLength, StandardCharsets.UTF_8)
+        .stripLeading()
+        .toLowerCase(Locale.ROOT);
+    return prefix.startsWith("<html")
+        || prefix.startsWith("<!doctype")
+        || prefix.startsWith("<script")
+        || prefix.startsWith("<svg")
+        || prefix.startsWith("<?xml")
+        || prefix.startsWith("%pdf");
   }
 
   private String normalizeContentType(String contentType) {
