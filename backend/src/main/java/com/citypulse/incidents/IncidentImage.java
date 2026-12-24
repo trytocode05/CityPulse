@@ -44,6 +44,24 @@ public class IncidentImage {
   @Column(nullable = false)
   private int displayOrder;
 
+  @Column(name = "image_role", nullable = false, length = 32)
+  private String imageRole = "BEFORE_EVIDENCE";
+
+  @Column(name = "image_width")
+  private Integer imageWidth;
+
+  @Column(name = "image_height")
+  private Integer imageHeight;
+
+  @Column(name = "ai_detections_json", columnDefinition = "text")
+  private String aiDetectionsJson;
+
+  @Column(name = "ai_model_version", length = 64)
+  private String aiModelVersion;
+
+  @Column(name = "ai_latency_ms")
+  private Integer aiLatencyMs;
+
   @Column(nullable = false)
   private Instant createdAt = Instant.now();
 
@@ -121,6 +139,54 @@ public class IncidentImage {
 
   public void setDisplayOrder(int displayOrder) {
     this.displayOrder = displayOrder;
+  }
+
+  public String getImageRole() {
+    return imageRole;
+  }
+
+  public void setImageRole(String imageRole) {
+    this.imageRole = imageRole;
+  }
+
+  public Integer getImageWidth() {
+    return imageWidth;
+  }
+
+  public void setImageWidth(Integer imageWidth) {
+    this.imageWidth = imageWidth;
+  }
+
+  public Integer getImageHeight() {
+    return imageHeight;
+  }
+
+  public void setImageHeight(Integer imageHeight) {
+    this.imageHeight = imageHeight;
+  }
+
+  public String getAiDetectionsJson() {
+    return aiDetectionsJson;
+  }
+
+  public void setAiDetectionsJson(String aiDetectionsJson) {
+    this.aiDetectionsJson = aiDetectionsJson;
+  }
+
+  public String getAiModelVersion() {
+    return aiModelVersion;
+  }
+
+  public void setAiModelVersion(String aiModelVersion) {
+    this.aiModelVersion = aiModelVersion;
+  }
+
+  public Integer getAiLatencyMs() {
+    return aiLatencyMs;
+  }
+
+  public void setAiLatencyMs(Integer aiLatencyMs) {
+    this.aiLatencyMs = aiLatencyMs;
   }
 
   public Instant getCreatedAt() {

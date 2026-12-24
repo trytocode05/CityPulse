@@ -1,6 +1,7 @@
 package com.citypulse.comments;
 
 import com.citypulse.common.ApiException;
+import com.citypulse.gamification.GamificationService;
 import com.citypulse.incidents.Incident;
 import com.citypulse.incidents.IncidentRepository;
 import com.citypulse.incidents.IncidentService;
@@ -8,6 +9,7 @@ import com.citypulse.media.MediaStorageService;
 import com.citypulse.media.StoredMedia;
 import com.citypulse.notifications.NotificationService;
 import com.citypulse.notifications.NotificationType;
+import com.citypulse.realtime.IncidentRealtimeService;
 import com.citypulse.users.User;
 import com.citypulse.users.UserRepository;
 import java.util.ArrayList;
@@ -18,6 +20,7 @@ import java.util.Map;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -36,6 +39,8 @@ public class CommentService {
   private final NotificationService notifications;
   private final IncidentService incidentService;
   private final MediaStorageService mediaStorageService;
+  private final GamificationService gamificationService;
+  private final IncidentRealtimeService realtimeService;
 
   public CommentService(
       CommentRepository comments,
@@ -46,6 +51,31 @@ public class CommentService {
       NotificationService notifications,
       IncidentService incidentService,
       MediaStorageService mediaStorageService) {
+    this(
+        comments,
+        attachments,
+        reactions,
+        incidents,
+        users,
+        notifications,
+        incidentService,
+        mediaStorageService,
+        null,
+        null);
+  }
+
+  @Autowired
+  public CommentService(
+      CommentRepository comments,
+      CommentAttachmentRepository attachments,
+      CommentReactionRepository reactions,
+      IncidentRepository incidents,
+      UserRepository users,
+      NotificationService notifications,
+      IncidentService incidentService,
+      MediaStorageService mediaStorageService,
+      GamificationService gamificationService,
+      IncidentRealtimeService realtimeService) {
     this.comments = comments;
     this.attachments = attachments;
     this.reactions = reactions;
@@ -54,6 +84,8 @@ public class CommentService {
     this.notifications = notifications;
     this.incidentService = incidentService;
     this.mediaStorageService = mediaStorageService;
+    this.gamificationService = gamificationService;
+    this.realtimeService = realtimeService;
   }
 
   @Transactional(readOnly = true)
@@ -116,8 +148,17 @@ public class CommentService {
           author.getFullName() + " replied to your comment on: " + incident.getTitle());
     }
 
+    if (gamificationService != null) {
+      gamificationService.awardXp(author, incident, "COMMENT_CREATED", GamificationService.XP_COMMENT_CREATED,
+          "Đóng góp bình luận sự cố");
+    }
+
     incidentService.publishIncidentChanged(incidentId);
-    return toResponses(List.of(comment), authorEmail).getFirst();
+    CommentResponse created = toResponses(List.of(comment), authorEmail).getFirst();
+    if (realtimeService != null) {
+      realtimeService.publishCommentCreated(incidentId, created);
+    }
+    return created;
   }
 
   @Transactional

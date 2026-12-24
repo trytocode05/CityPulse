@@ -68,6 +68,24 @@ public class Incident {
   @JoinColumn(name = "reporter_id", nullable = false)
   private User reporter;
 
+  @Column(name = "sla_due_at")
+  private Instant slaDueAt;
+
+  @Column(name = "reopen_count", nullable = false)
+  private int reopenCount = 0;
+
+  @Column(name = "citizen_verified")
+  private Boolean citizenVerified;
+
+  @Column(name = "citizen_verified_at")
+  private Instant citizenVerifiedAt;
+
+  @Column(name = "citizen_verification_note", length = 1000)
+  private String citizenVerificationNote;
+
+  @Column(name = "updated_at")
+  private Instant updatedAt;
+
   public UUID getId() {
     return id;
   }
@@ -178,5 +196,53 @@ public class Incident {
 
   public void setReporter(User reporter) {
     this.reporter = reporter;
+  }
+
+  public Instant getSlaDueAt() {
+    return slaDueAt;
+  }
+
+  public void setSlaDueAt(Instant slaDueAt) {
+    this.slaDueAt = slaDueAt;
+  }
+
+  public int getReopenCount() {
+    return reopenCount;
+  }
+
+  public void setReopenCount(int reopenCount) {
+    this.reopenCount = reopenCount;
+  }
+
+  public Boolean getCitizenVerified() {
+    return citizenVerified;
+  }
+
+  public void setCitizenVerified(Boolean citizenVerified) {
+    this.citizenVerified = citizenVerified;
+  }
+
+  public Instant getCitizenVerifiedAt() {
+    return citizenVerifiedAt;
+  }
+
+  public void setCitizenVerifiedAt(Instant citizenVerifiedAt) {
+    this.citizenVerifiedAt = citizenVerifiedAt;
+  }
+
+  public String getCitizenVerificationNote() {
+    return citizenVerificationNote;
+  }
+
+  public void setCitizenVerificationNote(String citizenVerificationNote) {
+    this.citizenVerificationNote = citizenVerificationNote;
+  }
+
+  public Instant getUpdatedAt() {
+    return updatedAt;
+  }
+
+  public void setUpdatedAt(Instant updatedAt) {
+    this.updatedAt = updatedAt;
   }
 }
