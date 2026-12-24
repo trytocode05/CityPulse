@@ -18,6 +18,17 @@ spring:
     multipart:
       max-file-size: 16MB
       max-request-size: 16MB
+  mail:
+    host: ${SPRING_MAIL_HOST:}
+    port: ${SPRING_MAIL_PORT:587}
+    username: ${SPRING_MAIL_USERNAME:}
+    password: ${SPRING_MAIL_PASSWORD:}
+    properties:
+      mail:
+        smtp:
+          auth: ${SPRING_MAIL_SMTP_AUTH:true}
+          starttls:
+            enable: ${SPRING_MAIL_SMTP_STARTTLS:true}
 
 app:
   cors:
@@ -25,6 +36,9 @@ app:
   jwt:
     secret: ${JWT_SECRET:change-this-development-secret-change-this-development-secret}
     expiration-minutes: ${JWT_EXPIRATION_MINUTES:1440}
+  auth:
+    expose-dev-reset-token: ${AUTH_EXPOSE_DEV_RESET_TOKEN:true}
+    reset-token-ttl-minutes: ${AUTH_RESET_TOKEN_TTL_MINUTES:30}
   rate-limit:
     enabled: ${RATE_LIMIT_ENABLED:true}
     requests-per-window: ${RATE_LIMIT_REQUESTS_PER_WINDOW:60}
@@ -34,10 +48,26 @@ app:
     service-url: ${AI_DETECTION_SERVICE_URL:http://localhost:8090}
     timeout: ${AI_DETECTION_TIMEOUT:20s}
     max-image-bytes: ${AI_DETECTION_MAX_IMAGE_BYTES:16777216}
+    fallback-to-mock: ${AI_DETECTION_FALLBACK_TO_MOCK:true}
   media:
+    provider: ${MEDIA_STORAGE_PROVIDER:local}
     upload-dir: ${MEDIA_UPLOAD_DIR:uploads}
     public-base-path: ${MEDIA_PUBLIC_BASE_PATH:/uploads}
     max-image-bytes: ${MEDIA_MAX_IMAGE_BYTES:16777216}
+    s3:
+      bucket: ${S3_BUCKET:}
+      endpoint: ${S3_ENDPOINT:}
+      region: ${S3_REGION:ap-southeast-1}
+      access-key: ${S3_ACCESS_KEY:}
+      secret-key: ${S3_SECRET_KEY:}
+      public-base-url: ${S3_PUBLIC_BASE_URL:}
+  mail:
+    enabled: ${MAIL_ENABLED:false}
+    from: ${MAIL_FROM:no-reply@citypulse.local}
+  push:
+    expo:
+      enabled: ${EXPO_PUSH_ENABLED:false}
+      api-url: ${EXPO_PUSH_API_URL:https://exp.host/--/api/v2/push/send}
   geocoding:
     base-url: ${GEOCODING_BASE_URL:https://nominatim.openstreetmap.org}
     default-country-code: ${GEOCODING_COUNTRY_CODE:vn}

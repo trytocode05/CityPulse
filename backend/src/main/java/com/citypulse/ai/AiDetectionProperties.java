@@ -8,7 +8,8 @@ public class AiDetectionProperties {
   private boolean enabled = true;
   private String serviceUrl = "http://localhost:8090";
   private Duration timeout = Duration.ofSeconds(20);
-  private long maxImageBytes = 8 * 1024 * 1024;
+  private long maxImageBytes = 16 * 1024 * 1024;
+  private boolean fallbackToMock = true;
 
   public boolean isEnabled() {
     return enabled;
@@ -40,5 +41,13 @@ public class AiDetectionProperties {
 
   public void setMaxImageBytes(long maxImageBytes) {
     this.maxImageBytes = maxImageBytes;
+  }
+
+  public boolean isFallbackToMock() {
+    return fallbackToMock;
+  }
+
+  public void setFallbackToMock(boolean fallbackToMock) {
+    this.fallbackToMock = fallbackToMock;
   }
 }

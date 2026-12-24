@@ -37,12 +37,24 @@ public class User {
   @Column
   private String avatarUrl;
 
+  @Column(length = 32)
+  private String phone;
+
+  @Column(nullable = false)
+  private boolean active = true;
+
+  @Column(name = "civic_xp", nullable = false)
+  private int civicXp = 0;
+
   @Enumerated(EnumType.STRING)
   @Column(nullable = false)
   private Role role = Role.CITIZEN;
 
   @Column(nullable = false)
   private Instant createdAt = Instant.now();
+
+  @Column
+  private Instant updatedAt;
 
   public UUID getId() {
     return id;
@@ -96,6 +108,30 @@ public class User {
     this.avatarUrl = avatarUrl;
   }
 
+  public String getPhone() {
+    return phone;
+  }
+
+  public void setPhone(String phone) {
+    this.phone = phone;
+  }
+
+  public boolean isActive() {
+    return active;
+  }
+
+  public void setActive(boolean active) {
+    this.active = active;
+  }
+
+  public int getCivicXp() {
+    return civicXp;
+  }
+
+  public void setCivicXp(int civicXp) {
+    this.civicXp = civicXp;
+  }
+
   public Role getRole() {
     return role;
   }
@@ -106,5 +142,13 @@ public class User {
 
   public Instant getCreatedAt() {
     return createdAt;
+  }
+
+  public Instant getUpdatedAt() {
+    return updatedAt;
+  }
+
+  public void setUpdatedAt(Instant updatedAt) {
+    this.updatedAt = updatedAt;
   }
 }

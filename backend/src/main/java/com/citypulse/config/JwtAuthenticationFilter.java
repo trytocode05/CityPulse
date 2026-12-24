@@ -41,15 +41,21 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
   private void authenticate(String token) {
     try {
       String email = jwtService.parse(token).getSubject();
-      users.findByEmailIgnoreCase(email).ifPresent(this::setAuthentication);
+      users.findByEmailIgnoreCase(email).ifPresentOrElse(
+          this::setAuthenticationIfActive,
+          SecurityContextHolder::clearContext);
     } catch (JwtException | IllegalArgumentException ignored) {
       SecurityContextHolder.clearContext();
     }
   }
 
-  private void setAuthentication(User user) {
+  private void setAuthenticationIfActive(User user) {
+    if (!user.isActive()) {
+      SecurityContextHolder.clearContext();
+      return;
+    }
     var authorities = List.of(new SimpleGrantedAuthority("ROLE_" + user.getRole().name()));
     SecurityContextHolder.getContext().setAuthentication(
-        new UsernamePasswordAuthenticationToken(user.getEmail(), null, authorities));
+        new UsernamePasswordAuthenticationToken(new AppUserPrincipal(user), null, authorities));
   }
 }

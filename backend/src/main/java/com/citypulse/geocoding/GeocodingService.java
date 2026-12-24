@@ -14,8 +14,8 @@ import java.util.concurrent.ConcurrentHashMap;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
-import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientException;
 import org.springframework.web.util.UriBuilder;
 
 @Service
@@ -56,14 +56,14 @@ public class GeocodingService {
 
     LinkedHashSet<String> candidateQueries = buildCandidateQueries(query, district);
     LinkedHashMap<String, GeocodingSearchResult> unique = new LinkedHashMap<>();
-    boolean rateLimited = false;
+    boolean fallbackNeeded = false;
 
     for (String candidateQuery : candidateQueries) {
       List<NominatimSearchItem> items;
       try {
         items = fetchSearchResults(candidateQuery, latitude, longitude, limit);
-      } catch (HttpClientErrorException.TooManyRequests error) {
-        rateLimited = true;
+      } catch (RestClientException error) {
+        fallbackNeeded = true;
         break;
       }
 
@@ -83,8 +83,12 @@ public class GeocodingService {
       }
     }
 
-    if (rateLimited) {
-      return List.of();
+    if (fallbackNeeded || unique.isEmpty()) {
+      List<GeocodingSearchResult> fallbackResults = VietnamGazetteer.search(query, district, latitude, longitude, limit);
+      if (!fallbackResults.isEmpty()) {
+        putCached(searchCache, cacheKey, fallbackResults);
+        return fallbackResults;
+      }
     }
 
     List<GeocodingSearchResult> results = new ArrayList<>(unique.values());
@@ -100,7 +104,7 @@ public class GeocodingService {
       return cached;
     }
 
-    NominatimReverseItem item;
+    NominatimReverseItem item = null;
     try {
       item =
           restClient
@@ -117,18 +121,16 @@ public class GeocodingService {
                           .build())
               .retrieve()
               .body(NominatimReverseItem.class);
-    } catch (HttpClientErrorException.TooManyRequests error) {
-      throw new ApiException(
-          HttpStatus.TOO_MANY_REQUESTS,
-          "Hệ thống đang tìm địa chỉ quá nhanh. Vui lòng đợi vài giây rồi thử lại.");
+    } catch (RestClientException ignored) {
+      // Fall back to local Vietnam gazetteer when Nominatim is rate-limited, offline, or times out.
     }
 
+    ReverseGeocodingResult result;
     if (item == null || !StringUtils.hasText(item.displayName())) {
-      throw new ApiException(HttpStatus.BAD_GATEWAY, "Không lấy được địa chỉ từ tọa độ lúc này.");
+      result = VietnamGazetteer.reverse(latitude, longitude);
+    } else {
+      result = new ReverseGeocodingResult(item.displayName(), districtFrom(item.address()), latitude, longitude);
     }
-
-    ReverseGeocodingResult result =
-        new ReverseGeocodingResult(item.displayName(), districtFrom(item.address()), latitude, longitude);
     putCached(reverseCache, cacheKey, result);
     return result;
   }
@@ -267,7 +269,12 @@ public class GeocodingService {
   }
 
   private void validateCoordinates(double latitude, double longitude) {
-    if (latitude < -90 || latitude > 90 || longitude < -180 || longitude > 180) {
+    if (!Double.isFinite(latitude)
+        || !Double.isFinite(longitude)
+        || latitude < -90
+        || latitude > 90
+        || longitude < -180
+        || longitude > 180) {
       throw new ApiException(HttpStatus.BAD_REQUEST, "Tọa độ không hợp lệ.");
     }
   }
