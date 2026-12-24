@@ -2,18 +2,33 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
-import { getMediaUrl, type HeatmapPoint, type Incident } from "@/lib/api";
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from "react";
+import {
+  getMediaUrl,
+  type HeatmapPoint,
+  type Incident,
+  type RoutePoint,
+  type RouteResponse,
+} from "@/lib/api";
 import { formatCategoryLabel, severityLabels, slaStatusLabels, statusLabels } from "@/lib/site-data";
 
 const TILE_SIZE = 256;
-const GRID_SIZE = 5;
-const MAP_SIZE = TILE_SIZE * GRID_SIZE;
-const POPUP_WIDTH = 420;
-const POPUP_HEIGHT = 620;
-const POPUP_GAP = 18;
-const MAP_EDGE_PADDING = 16;
-const DEFAULT_CENTER = {
+const MIN_ZOOM = 11;
+const MAX_ZOOM = 18;
+const POPUP_WIDTH = 312;
+const POPUP_HEIGHT = 252;
+const POPUP_GAP = 16;
+const MAP_EDGE_PADDING = 14;
+
+export const DEFAULT_MAP_CENTER: MapCoordinate = {
   latitude: 21.0285,
   longitude: 105.8542,
 };
@@ -32,12 +47,20 @@ type IncidentMapSurfaceProps = {
   tileStyle?: MapTileStyle;
   onTileStyleChange?: (style: MapTileStyle) => void;
   center?: MapCoordinate | null;
+  focusToken?: number;
   userLocation?: MapCoordinate | null;
   cityLabel?: string;
   selectedIncidentId?: string | null;
   onSelectIncident?: (incidentId: string | null) => void;
   onVoteIncident?: (incidentId: string) => void;
   onCommentIncident?: (incidentId: string) => void;
+  route?: RouteResponse | null;
+  routeOrigin?: RoutePoint | null;
+  onRequestDirections?: (incidentId: string) => void;
+  watchedIncidentIds?: Set<string> | string[];
+  onToggleWatchIncident?: (incidentId: string) => void;
+  watchPendingId?: string | null;
+  onCenterChange?: (coordinate: MapCoordinate) => void;
 };
 
 type PopupPosition = {
@@ -77,6 +100,11 @@ function clampLatitude(latitude: number): number {
   return Math.max(Math.min(latitude, 85.05112878), -85.05112878);
 }
 
+function normalizeLongitude(longitude: number): number {
+  const wrapped = ((((longitude + 180) % 360) + 360) % 360) - 180;
+  return wrapped === -180 && longitude > 0 ? 180 : wrapped;
+}
+
 function longitudeToTile(longitude: number, zoom: number): number {
   return ((longitude + 180) / 360) * 2 ** zoom;
 }
@@ -88,7 +116,7 @@ function latitudeToTile(latitude: number, zoom: number): number {
 }
 
 function tileToLongitude(tileX: number, zoom: number): number {
-  return (tileX / 2 ** zoom) * 360 - 180;
+  return normalizeLongitude((tileX / 2 ** zoom) * 360 - 180);
 }
 
 function tileToLatitude(tileY: number, zoom: number): number {
@@ -115,27 +143,13 @@ function formatStatus(status: Incident["status"]): string {
   return statusLabels[status] ?? status.replaceAll("_", " ");
 }
 
-function formatIncidentTime(createdAt: string): string {
-  const date = new Date(createdAt);
-  if (Number.isNaN(date.getTime())) {
-    return "Vừa cập nhật";
-  }
-
-  return new Intl.DateTimeFormat("vi-VN", {
-    day: "2-digit",
-    month: "short",
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(date);
-}
-
 function getPreferredCenter(incidents: Incident[], requestedCenter: MapCoordinate | null): MapCoordinate {
   if (requestedCenter) {
     return requestedCenter;
   }
 
   if (incidents.length === 0) {
-    return DEFAULT_CENTER;
+    return DEFAULT_MAP_CENTER;
   }
 
   const totals = incidents.reduce(
@@ -155,13 +169,13 @@ function getPreferredCenter(incidents: Incident[], requestedCenter: MapCoordinat
 function getSeverityBadgeClass(severity: Incident["severity"]): string {
   switch (severity) {
     case "CRITICAL":
-      return "border-[#ff7162]/45 bg-[#ff7162]/18 text-[#ffd7d1]";
+      return "border-rose-400/45 bg-rose-500/20 text-rose-200";
     case "HIGH":
-      return "border-[#fecb00]/45 bg-[#fecb00]/18 text-[#ffecad]";
+      return "border-amber-400/45 bg-amber-400/20 text-amber-200";
     case "MEDIUM":
-      return "border-[#6dd3ff]/45 bg-[#6dd3ff]/18 text-[#d7f4ff]";
+      return "border-sky-400/45 bg-sky-400/20 text-sky-100";
     default:
-      return "border-[#7ef1c4]/45 bg-[#7ef1c4]/18 text-[#d9fff0]";
+      return "border-emerald-400/45 bg-emerald-400/20 text-emerald-100";
   }
 }
 
@@ -193,16 +207,15 @@ function getMarkerScale(severity: Incident["severity"], selected: boolean): numb
   return selected ? baseScale * 1.18 : baseScale;
 }
 
-function buildWindowPopupPosition(
+function buildCompactPopupPosition(
   popupAnchor: PopupAnchor | null,
   containerSize: { width: number; height: number },
 ): PopupPosition | null {
-  if (!popupAnchor) {
+  if (!popupAnchor || containerSize.width <= 0 || containerSize.height <= 0) {
     return null;
   }
 
-  const popupWidth = Math.min(POPUP_WIDTH, containerSize.width - 24);
-  const popupHeight = Math.min(POPUP_HEIGHT, containerSize.height - 32);
+  const popupWidth = Math.min(POPUP_WIDTH, Math.max(220, containerSize.width - 24));
   const canOpenRight = popupAnchor.left + POPUP_GAP + popupWidth + MAP_EDGE_PADDING <= containerSize.width;
   const preferredLeft = canOpenRight ? popupAnchor.left + POPUP_GAP : popupAnchor.left - popupWidth - POPUP_GAP;
 
@@ -213,25 +226,12 @@ function buildWindowPopupPosition(
       Math.max(MAP_EDGE_PADDING, containerSize.width - popupWidth - MAP_EDGE_PADDING),
     ),
     top: clamp(
-      popupAnchor.top - popupHeight / 2,
-      MAP_EDGE_PADDING,
-      Math.max(MAP_EDGE_PADDING, containerSize.height - popupHeight - MAP_EDGE_PADDING),
+      popupAnchor.top - POPUP_HEIGHT / 2,
+      58,
+      Math.max(58, containerSize.height - POPUP_HEIGHT - MAP_EDGE_PADDING),
     ),
     direction: canOpenRight ? "right" : "left",
   };
-}
-
-function getReactionTone(severity: Incident["severity"]): { emoji: string; label: string } {
-  switch (severity) {
-    case "CRITICAL":
-      return { emoji: "😡", label: "Bức xúc" };
-    case "HIGH":
-      return { emoji: "😮", label: "Đáng lo" };
-    case "MEDIUM":
-      return { emoji: "😟", label: "Cần theo dõi" };
-    default:
-      return { emoji: "💙", label: "Quan tâm" };
-  }
 }
 
 function MapControlIcon({
@@ -242,168 +242,142 @@ function MapControlIcon({
   label: string;
 }) {
   return (
-    <span className="flex h-11 w-11 items-center justify-center rounded-2xl border border-white/60 bg-[rgba(255,255,255,0.94)] text-[#17324c] shadow-[0_10px_30px_rgba(15,36,63,0.12)] backdrop-blur transition hover:bg-white">
+    <span className="flex h-10 w-10 items-center justify-center rounded-xl border border-white/15 bg-[#0d131d]/92 text-slate-100 shadow-[0_10px_28px_rgba(0,0,0,0.45)] backdrop-blur transition hover:border-primary/60 hover:bg-[#151e2c]">
       <span className="sr-only">{label}</span>
       {children}
     </span>
   );
 }
 
-function IncidentPopup({
+function CompactIncidentPreview({
   incident,
   position,
-  onVoteIncident,
-  onCommentIncident,
+  isMobileLayout,
+  isWatching,
+  watchPending,
+  hasActiveRoute,
+  onClose,
+  onRequestDirections,
+  onToggleWatchIncident,
 }: {
   incident: Incident;
   position: PopupPosition;
-  onVoteIncident?: (incidentId: string) => void;
-  onCommentIncident?: (incidentId: string) => void;
+  isMobileLayout: boolean;
+  isWatching: boolean;
+  watchPending: boolean;
+  hasActiveRoute: boolean;
+  onClose: () => void;
+  onRequestDirections?: (incidentId: string) => void;
+  onToggleWatchIncident?: (incidentId: string) => void;
 }) {
-  const selectedImage = incident.images[0] ?? null;
-  const reactionTone = getReactionTone(incident.severity);
-  const totalEngagement = incident.votes + incident.comments;
+  const thumb = incident.images[0] ?? null;
 
   return (
     <article
       data-map-popup="true"
-      className="absolute z-20 max-h-[calc(100%-32px)] w-[min(420px,calc(100%-24px))] overflow-hidden rounded-[30px] border border-white/12 bg-[rgba(6,9,13,0.94)] text-white shadow-[0_24px_80px_rgba(0,0,0,0.45)] backdrop-blur-2xl"
-      style={{
-        left: `${position.left}px`,
-        top: `${position.top}px`,
-      }}
+      className={
+        isMobileLayout
+          ? "absolute inset-x-3 bottom-3 z-20 rounded-2xl border border-white/[0.14] bg-[#0a0f18]/95 p-3.5 text-white shadow-[0_20px_50px_rgba(0,0,0,0.65)] backdrop-blur-xl"
+          : "absolute z-20 w-[312px] rounded-2xl border border-white/[0.14] bg-[#0a0f18]/95 p-3.5 text-white shadow-[0_20px_50px_rgba(0,0,0,0.65)] backdrop-blur-xl"
+      }
+      style={
+        isMobileLayout
+          ? undefined
+          : {
+              left: `${position.left}px`,
+              top: `${position.top}px`,
+            }
+      }
     >
-      <div
-        className={`absolute top-1/2 h-4 w-4 -translate-y-1/2 rotate-45 border-white/12 bg-[rgba(6,9,13,0.94)] ${
-          position.direction === "right" ? "-left-2 border-b border-l" : "-right-2 border-r border-t"
-        }`}
-      />
-      <div className="absolute inset-x-0 top-0 h-px bg-[linear-gradient(90deg,transparent,rgba(155,195,255,0.72),transparent)]" />
-
-      {selectedImage ? (
-        <div className="relative h-48 bg-white/[0.04]">
-          <Image
-            src={getMediaUrl(selectedImage.imageUrl)}
-            alt={selectedImage.originalFilename ?? incident.title}
-            fill
-            sizes="420px"
-            unoptimized
-            className="object-cover"
-          />
-          <div className="absolute inset-0 bg-gradient-to-t from-black/78 via-black/20 to-transparent" />
-        </div>
-      ) : (
-        <div className="flex h-28 items-center justify-center bg-white/[0.04] text-xs uppercase tracking-[0.24em] text-white/45">
-          Chưa có ảnh
-        </div>
-      )}
-
-      <div className="max-h-[calc(100%-12rem)] space-y-4 overflow-y-auto p-5">
-        <div className="flex items-center justify-between gap-3 text-[11px] uppercase tracking-[0.18em] text-white/42">
-          <span>{incident.district}</span>
-          <span>{formatIncidentTime(incident.createdAt)}</span>
-        </div>
-
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <p className="text-[11px] uppercase tracking-[0.18em] text-white/45">{formatCategory(incident.category)}</p>
-            <h3 className="mt-1 text-lg font-semibold leading-7">{incident.title}</h3>
+      <div className="flex items-start gap-3">
+        {thumb ? (
+          <div className="relative h-14 w-14 shrink-0 overflow-hidden rounded-xl border border-white/10 bg-[#151e2c]">
+            <Image
+              src={getMediaUrl(thumb.imageUrl)}
+              alt={thumb.originalFilename ?? incident.title}
+              fill
+              sizes="56px"
+              unoptimized
+              className="object-cover"
+            />
           </div>
-          <span
-            className={`shrink-0 rounded-full border px-2.5 py-1 text-[11px] font-semibold uppercase tracking-[0.12em] ${getSeverityBadgeClass(incident.severity)}`}
-          >
-            {severityLabels[incident.severity]}
-          </span>
-        </div>
-
-        {incident.slaStatus ? (
-          <div className="flex items-center justify-between gap-2 rounded-2xl border border-white/10 bg-white/[0.04] px-3 py-2 text-xs">
-            <span className="text-white/55">Tiến độ SLA</span>
-            <span className="font-semibold text-primary">
-              {slaStatusLabels[incident.slaStatus] ?? incident.slaStatus}
-            </span>
+        ) : (
+          <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-[#151e2c] text-[10px] font-bold uppercase tracking-[0.12em] text-text-secondary">
+            Sự cố
           </div>
-        ) : null}
+        )}
 
-        <p className="text-sm leading-7 text-white/74">{incident.description}</p>
-
-        <div className="rounded-2xl border border-white/10 bg-white/[0.04] px-3 py-3">
-          <p className="text-[11px] uppercase tracking-[0.16em] text-white/40">Địa chỉ</p>
-          <p className="mt-1 text-sm leading-6 text-white/80">{incident.address}</p>
-        </div>
-
-        <div className="rounded-[22px] border border-white/10 bg-[linear-gradient(180deg,rgba(255,255,255,0.06),rgba(255,255,255,0.03))] p-3">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3 text-sm">
-            <div className="flex items-center gap-2 text-white/88">
-              <span className="flex h-7 w-7 items-center justify-center rounded-full bg-white/10 text-base">
-                {reactionTone.emoji}
-              </span>
-              <span className="font-medium">{reactionTone.label}</span>
-            </div>
-            <div className="text-white/54">{totalEngagement} tương tác</div>
-          </div>
-
-          <div className="mt-3 grid grid-cols-2 gap-2">
-            <div className="rounded-2xl bg-white/[0.04] px-3 py-3">
-              <p className="text-[11px] uppercase tracking-[0.12em] text-white/38">Quan tâm</p>
-              <p className="mt-1 text-base font-semibold">{incident.votes} lượt quan tâm</p>
-            </div>
-            <div className="rounded-2xl bg-white/[0.04] px-3 py-3">
-              <p className="text-[11px] uppercase tracking-[0.12em] text-white/38">Bình luận</p>
-              <p className="mt-1 text-base font-semibold">{incident.comments} phản hồi</p>
-            </div>
-          </div>
-
-          <div className="mt-3 grid grid-cols-3 gap-2">
+        <div className="min-w-0 flex-1">
+          <div className="flex items-start justify-between gap-2">
+            <p className="truncate text-[11px] font-semibold uppercase tracking-[0.12em] text-primary">
+              {formatCategory(incident.category)}
+            </p>
             <button
               type="button"
-              onClick={() => onVoteIncident?.(incident.id)}
-              className="rounded-2xl border border-white/10 bg-white/[0.04] px-3 py-2 text-xs font-semibold text-white/82 transition hover:bg-white/[0.08]"
+              onClick={onClose}
+              aria-label="Đóng thẻ xem nhanh"
+              className=" -mr-1 -mt-1 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-text-secondary transition hover:bg-white/10 hover:text-white"
             >
-              👍 Quan tâm
+              ×
             </button>
-            <button
-              type="button"
-              className="rounded-2xl border border-white/10 bg-white/[0.04] px-3 py-2 text-xs font-semibold text-white/82 transition hover:bg-white/[0.08]"
-            >
-              {reactionTone.emoji} Cảm xúc
-            </button>
-            <Link
-              href={`/incidents/${incident.id}`}
-              onClick={() => onCommentIncident?.(incident.id)}
-              className="rounded-2xl border border-white/10 bg-white/[0.04] px-3 py-2 text-center text-xs font-semibold text-white/82 transition hover:bg-white/[0.08]"
-            >
-              💬 Bình luận
-            </Link>
           </div>
-        </div>
-
-        <div className="grid grid-cols-3 gap-2 text-center">
-          <div className="rounded-2xl bg-white/[0.04] px-2 py-2.5">
-            <p className="text-[11px] uppercase tracking-[0.12em] text-white/38">Trạng thái</p>
-            <p className="mt-1 truncate text-xs font-semibold">{formatStatus(incident.status)}</p>
-          </div>
-          <div className="rounded-2xl bg-white/[0.04] px-2 py-2.5">
-            <p className="text-[11px] uppercase tracking-[0.12em] text-white/38">Người báo cáo</p>
-            <p className="mt-1 truncate text-xs font-semibold">{incident.reporterName}</p>
-          </div>
-          <div className="rounded-2xl bg-white/[0.04] px-2 py-2.5">
-            <p className="text-[11px] uppercase tracking-[0.12em] text-white/38">Hình ảnh</p>
-            <p className="mt-1 text-xs font-semibold">{incident.images.length}</p>
-          </div>
-        </div>
-
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-          <p className="min-w-0 text-xs leading-5 text-white/46">
-            Bài đăng này sẽ tiếp tục cập nhật khi có vote, bình luận hoặc đổi trạng thái.
+          <h3 className="mt-0.5 line-clamp-2 text-sm font-bold leading-5 text-white">
+            {incident.title}
+          </h3>
+          <p className="mt-1 truncate text-xs text-text-secondary">
+            {incident.district} · {incident.address}
           </p>
-          <Link
-            href={`/incidents/${incident.id}`}
-            className="shrink-0 self-start rounded-xl bg-[#eff6ff] px-3 py-2 text-xs font-semibold text-[#0f2942] transition hover:bg-white"
-          >
-            Xem chi tiết
-          </Link>
         </div>
+      </div>
+
+      <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+        <span
+          className={`rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.1em] ${getSeverityBadgeClass(incident.severity)}`}
+        >
+          {severityLabels[incident.severity]}
+        </span>
+        <span className="rounded-full border border-white/12 bg-[#151e2c] px-2 py-0.5 text-[10px] font-semibold text-slate-200">
+          {formatStatus(incident.status)}
+        </span>
+        {incident.slaStatus ? (
+          <span className="rounded-full border border-primary/25 bg-primary/10 px-2 py-0.5 text-[10px] font-semibold text-primary">
+            {slaStatusLabels[incident.slaStatus] ?? incident.slaStatus}
+          </span>
+        ) : null}
+      </div>
+
+      <div className="mt-3 grid grid-cols-3 gap-2">
+        <button
+          type="button"
+          onClick={() => onRequestDirections?.(incident.id)}
+          className={`rounded-xl px-2.5 py-2 text-xs font-bold transition ${
+            hasActiveRoute
+              ? "border border-emerald-400/50 bg-emerald-500/20 text-emerald-200"
+              : "bg-primary text-[#04152d] hover:brightness-110"
+          }`}
+        >
+          {hasActiveRoute ? "Đang dẫn đường" : "Chỉ đường"}
+        </button>
+
+        <button
+          type="button"
+          disabled={watchPending || !onToggleWatchIncident}
+          onClick={() => onToggleWatchIncident?.(incident.id)}
+          className={`rounded-xl border px-2.5 py-2 text-xs font-semibold transition disabled:opacity-60 ${
+            isWatching
+              ? "border-amber-400/50 bg-amber-400/15 text-amber-200"
+              : "border-white/12 bg-[#151e2c] text-slate-100 hover:border-primary/50"
+          }`}
+        >
+          {watchPending ? "Đang lưu..." : isWatching ? "Đang theo dõi" : "Theo dõi"}
+        </button>
+
+        <Link
+          href={`/incidents/${incident.id}`}
+          className="inline-flex items-center justify-center rounded-xl border border-white/12 bg-[#151e2c] px-2.5 py-2 text-center text-xs font-semibold text-white transition hover:border-primary/50"
+        >
+          Chi tiết
+        </Link>
       </div>
     </article>
   );
@@ -416,38 +390,68 @@ export function IncidentMapSurface({
   tileStyle = "osm",
   onTileStyleChange,
   center,
+  focusToken,
   userLocation,
   cityLabel,
   selectedIncidentId,
   onSelectIncident,
-  onVoteIncident,
-  onCommentIncident,
+  route = null,
+  routeOrigin = null,
+  onRequestDirections,
+  watchedIncidentIds,
+  onToggleWatchIncident,
+  watchPendingId = null,
+  onCenterChange,
 }: IncidentMapSurfaceProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const dragStateRef = useRef<DragState | null>(null);
+  const hasUserInteractedRef = useRef(false);
+  const initialCenterAppliedRef = useRef(false);
+  const lastAppliedCenterPropRef = useRef<string | null>(null);
+  const lastFocusTokenRef = useRef<number | undefined>(focusToken);
+  const lastFittedRouteKeyRef = useRef<string | null>(null);
+
   const [containerSize, setContainerSize] = useState({ width: 0, height: 0 });
-  const resolvedCenter = useMemo(() => getPreferredCenter(incidents, center ?? null), [center, incidents]);
-  const [mapCenter, setMapCenter] = useState<MapCoordinate>(resolvedCenter);
+  const initialPreferredCenter = useMemo(
+    () => getPreferredCenter(incidents, center ?? null),
+    // Only used on initial mount before user interaction
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
+  const [mapCenter, setMapCenter] = useState<MapCoordinate>(initialPreferredCenter);
   const [zoom, setZoom] = useState(13);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
 
-  useEffect(() => {
-    setMapCenter(resolvedCenter);
-  }, [resolvedCenter]);
+  const watchedSet = useMemo(() => {
+    if (!watchedIncidentIds) {
+      return new Set<string>();
+    }
+    return watchedIncidentIds instanceof Set ? watchedIncidentIds : new Set(watchedIncidentIds);
+  }, [watchedIncidentIds]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = containerRef.current;
     if (!element) {
       return;
     }
+
+    const updateSize = () => {
+      const rect = element.getBoundingClientRect();
+      setContainerSize((prev) =>
+        Math.abs(prev.width - rect.width) < 0.5 && Math.abs(prev.height - rect.height) < 0.5
+          ? prev
+          : { width: rect.width, height: rect.height },
+      );
+    };
+
+    updateSize();
 
     const observer = new ResizeObserver((entries) => {
       const [entry] = entries;
       if (!entry) {
         return;
       }
-
       setContainerSize({
         width: entry.contentRect.width,
         height: entry.contentRect.height,
@@ -458,6 +462,37 @@ export function IncidentMapSurface({
     return () => observer.disconnect();
   }, []);
 
+  // Apply initial preferred center once incidents arrive if user hasn't interacted yet,
+  // or when explicit center / focusToken changes. Never clobber mapCenter on background SSE updates.
+  useEffect(() => {
+    const centerKey = center ? `${center.latitude.toFixed(6)},${center.longitude.toFixed(6)}` : null;
+    const focusChanged = focusToken !== undefined && focusToken !== lastFocusTokenRef.current;
+
+    if (focusChanged && center) {
+      lastFocusTokenRef.current = focusToken;
+      lastAppliedCenterPropRef.current = centerKey;
+      hasUserInteractedRef.current = true;
+      setMapCenter(center);
+      return;
+    }
+
+    if (center && centerKey !== lastAppliedCenterPropRef.current && !hasUserInteractedRef.current) {
+      lastAppliedCenterPropRef.current = centerKey;
+      initialCenterAppliedRef.current = true;
+      setMapCenter(center);
+      return;
+    }
+
+    if (!initialCenterAppliedRef.current && !hasUserInteractedRef.current && incidents.length > 0 && !center) {
+      initialCenterAppliedRef.current = true;
+      setMapCenter(getPreferredCenter(incidents, null));
+    }
+  }, [center, focusToken, incidents]);
+
+  useEffect(() => {
+    onCenterChange?.(mapCenter);
+  }, [mapCenter, onCenterChange]);
+
   useEffect(() => {
     const onFullscreenChange = () => {
       setIsFullscreen(document.fullscreenElement === containerRef.current);
@@ -467,103 +502,175 @@ export function IncidentMapSurface({
     return () => document.removeEventListener("fullscreenchange", onFullscreenChange);
   }, []);
 
+  const selectedIncident = useMemo(
+    () => incidents.find((incident) => incident.id === selectedIncidentId) ?? null,
+    [incidents, selectedIncidentId],
+  );
+
+  // Auto-fit zoom and center smoothly whenever a route is loaded/activated
   useEffect(() => {
-    if (!selectedIncidentId) {
+    if (!route || route.geometry.length === 0 || containerSize.width <= 0 || containerSize.height <= 0) {
+      if (!route) {
+        lastFittedRouteKeyRef.current = null;
+      }
       return;
     }
 
-    const handleDocumentPointerDown = (event: PointerEvent) => {
-      const target = event.target;
-      if (!(target instanceof Element)) {
-        onSelectIncident?.(null);
-        return;
+    const points: RoutePoint[] = [...route.geometry];
+    if (routeOrigin) {
+      points.push(routeOrigin);
+    }
+    if (selectedIncident) {
+      points.push({ latitude: selectedIncident.latitude, longitude: selectedIncident.longitude });
+    }
+
+    const first = points[0];
+    const last = points[points.length - 1];
+    const routeKey = `${points.length}:${first.latitude.toFixed(5)},${first.longitude.toFixed(5)}->${last.latitude.toFixed(5)},${last.longitude.toFixed(5)}`;
+    if (lastFittedRouteKeyRef.current === routeKey) {
+      return;
+    }
+    lastFittedRouteKeyRef.current = routeKey;
+    hasUserInteractedRef.current = true;
+
+    let minLat = Infinity;
+    let maxLat = -Infinity;
+    let minLon = Infinity;
+    let maxLon = -Infinity;
+
+    for (const point of points) {
+      if (point.latitude < minLat) minLat = point.latitude;
+      if (point.latitude > maxLat) maxLat = point.latitude;
+      if (point.longitude < minLon) minLon = point.longitude;
+      if (point.longitude > maxLon) maxLon = point.longitude;
+    }
+
+    const availableWidth = Math.max(160, containerSize.width - 110);
+    const availableHeight = Math.max(160, containerSize.height - 130);
+
+    let bestZoom = 12;
+    for (let z = 16; z >= MIN_ZOOM; z -= 1) {
+      const spanX = Math.abs(longitudeToTile(maxLon, z) - longitudeToTile(minLon, z)) * TILE_SIZE;
+      const spanY = Math.abs(latitudeToTile(minLat, z) - latitudeToTile(maxLat, z)) * TILE_SIZE;
+      if (spanX <= availableWidth && spanY <= availableHeight) {
+        bestZoom = z;
+        break;
       }
+      bestZoom = z;
+    }
 
-      if (target.closest("[data-map-marker='true']") || target.closest("[data-map-popup='true']")) {
-        return;
+    const midTileX = (longitudeToTile(minLon, bestZoom) + longitudeToTile(maxLon, bestZoom)) / 2;
+    const midTileY = (latitudeToTile(minLat, bestZoom) + latitudeToTile(maxLat, bestZoom)) / 2;
+
+    setZoom(bestZoom);
+    setMapCenter({
+      latitude: clampLatitude(tileToLatitude(midTileY, bestZoom)),
+      longitude: tileToLongitude(midTileX, bestZoom),
+    });
+  }, [containerSize.height, containerSize.width, route, routeOrigin, selectedIncident]);
+
+  const worldTileCount = 2 ** zoom;
+  const centerWorldX = longitudeToTile(mapCenter.longitude, zoom) * TILE_SIZE;
+  const centerWorldY = latitudeToTile(mapCenter.latitude, zoom) * TILE_SIZE;
+  const viewLeft = Math.round(centerWorldX - containerSize.width / 2);
+  const viewTop = Math.round(centerWorldY - containerSize.height / 2);
+
+  const tiles = useMemo(() => {
+    if (containerSize.width <= 0 || containerSize.height <= 0) {
+      return [];
+    }
+
+    const minTileX = Math.floor(viewLeft / TILE_SIZE);
+    const maxTileX = Math.floor((viewLeft + containerSize.width) / TILE_SIZE);
+    const minTileY = Math.floor(viewTop / TILE_SIZE);
+    const maxTileY = Math.floor((viewTop + containerSize.height) / TILE_SIZE);
+
+    const items: Array<{ key: string; url: string; left: number; top: number }> = [];
+    for (let ty = minTileY; ty <= maxTileY; ty += 1) {
+      if (ty < 0 || ty >= worldTileCount) {
+        continue;
       }
-
-      onSelectIncident?.(null);
-    };
-
-    document.addEventListener("pointerdown", handleDocumentPointerDown);
-    return () => document.removeEventListener("pointerdown", handleDocumentPointerDown);
-  }, [onSelectIncident, selectedIncidentId]);
-
-  const centerTileX = longitudeToTile(mapCenter.longitude, zoom);
-  const centerTileY = latitudeToTile(mapCenter.latitude, zoom);
-  const startTileX = Math.floor(centerTileX) - Math.floor(GRID_SIZE / 2);
-  const startTileY = Math.floor(centerTileY) - Math.floor(GRID_SIZE / 2);
-  const tileOffsetX = (centerTileX - Math.floor(centerTileX)) * TILE_SIZE;
-  const tileOffsetY = (centerTileY - Math.floor(centerTileY)) * TILE_SIZE;
+      for (let tx = minTileX; tx <= maxTileX; tx += 1) {
+        const wrappedX = ((tx % worldTileCount) + worldTileCount) % worldTileCount;
+        items.push({
+          key: `${tileStyle}-${zoom}-${tx}-${ty}`,
+          url: getTileUrl(tileStyle, zoom, wrappedX, ty),
+          left: tx * TILE_SIZE - viewLeft,
+          top: ty * TILE_SIZE - viewTop,
+        });
+      }
+    }
+    return items;
+  }, [containerSize.height, containerSize.width, tileStyle, viewLeft, viewTop, worldTileCount, zoom]);
 
   const markers = useMemo<Marker[]>(() => {
+    if (containerSize.width <= 0 || containerSize.height <= 0) {
+      return [];
+    }
+
     return incidents.map((incident) => ({
       id: incident.id,
-      left: (longitudeToTile(incident.longitude, zoom) - startTileX) * TILE_SIZE,
-      top: (latitudeToTile(incident.latitude, zoom) - startTileY) * TILE_SIZE,
+      left: longitudeToTile(incident.longitude, zoom) * TILE_SIZE - viewLeft,
+      top: latitudeToTile(incident.latitude, zoom) * TILE_SIZE - viewTop,
       title: incident.title,
       district: incident.district,
       category: incident.category,
       severity: incident.severity,
       status: incident.status,
     }));
-  }, [incidents, startTileX, startTileY, zoom]);
+  }, [containerSize.height, containerSize.width, incidents, viewLeft, viewTop, zoom]);
 
-  const scale =
-    containerSize.width > 0 && containerSize.height > 0
-      ? Math.max(containerSize.width / MAP_SIZE, containerSize.height / MAP_SIZE)
-      : 1;
+  const routeSvgData = useMemo(() => {
+    if (!route || route.geometry.length === 0 || containerSize.width <= 0 || containerSize.height <= 0) {
+      return null;
+    }
 
-  const translateX = (containerSize.width - MAP_SIZE * scale) / 2 - tileOffsetX * scale;
-  const translateY = (containerSize.height - MAP_SIZE * scale) / 2 - tileOffsetY * scale;
-  const selectedIncident = incidents.find((incident) => incident.id === selectedIncidentId) ?? null;
+    const projected = route.geometry.map((point) => ({
+      x: longitudeToTile(point.longitude, zoom) * TILE_SIZE - viewLeft,
+      y: latitudeToTile(point.latitude, zoom) * TILE_SIZE - viewTop,
+    }));
+
+    const pointsAttr = projected.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
+    const originCoord = routeOrigin ?? route.geometry[0];
+    const destCoord = selectedIncident
+      ? { latitude: selectedIncident.latitude, longitude: selectedIncident.longitude }
+      : route.geometry[route.geometry.length - 1];
+
+    const originPx = {
+      x: longitudeToTile(originCoord.longitude, zoom) * TILE_SIZE - viewLeft,
+      y: latitudeToTile(originCoord.latitude, zoom) * TILE_SIZE - viewTop,
+    };
+    const destPx = {
+      x: longitudeToTile(destCoord.longitude, zoom) * TILE_SIZE - viewLeft,
+      y: latitudeToTile(destCoord.latitude, zoom) * TILE_SIZE - viewTop,
+    };
+
+    return { pointsAttr, originPx, destPx };
+  }, [containerSize.height, containerSize.width, route, routeOrigin, selectedIncident, viewLeft, viewTop, zoom]);
+
   const selectedMarker = markers.find((marker) => marker.id === selectedIncidentId) ?? null;
-  const popupAnchor = selectedMarker
-    ? {
-        left: translateX + selectedMarker.left * scale,
-        top: translateY + selectedMarker.top * scale,
-      }
-    : null;
-  const popupPosition = buildWindowPopupPosition(popupAnchor, containerSize);
-  const recenterTarget = userLocation ?? center ?? resolvedCenter;
-
-  useEffect(() => {
-    if (!selectedMarker || !containerSize.width || !containerSize.height || scale === 0) {
-      return;
-    }
-
-    const markerScreenLeft = translateX + selectedMarker.left * scale;
-    const markerVisualWidth = 56;
-    const popupWidth = Math.min(POPUP_WIDTH, containerSize.width - 24);
-    const requiredRight = markerScreenLeft + markerVisualWidth / 2 + POPUP_GAP + popupWidth + MAP_EDGE_PADDING;
-
-    if (requiredRight <= containerSize.width) {
-      return;
-    }
-
-    const overflowPx = requiredRight - containerSize.width;
-    const nextTileX = longitudeToTile(mapCenter.longitude, zoom) + overflowPx / (TILE_SIZE * scale);
-
-    setMapCenter((current) => {
-      const nextLongitude = tileToLongitude(nextTileX, zoom);
-      if (Math.abs(nextLongitude - current.longitude) < 0.00001) {
-        return current;
-      }
-
-      return {
-        ...current,
-        longitude: nextLongitude,
-      };
-    });
-  }, [containerSize.height, containerSize.width, mapCenter.longitude, scale, selectedMarker, translateX, zoom]);
+  const popupPosition = buildCompactPopupPosition(
+    selectedMarker ? { left: selectedMarker.left, top: selectedMarker.top } : null,
+    containerSize,
+  );
+  const isMobileLayout = containerSize.width > 0 && containerSize.width < 640;
 
   function adjustZoom(delta: number): void {
-    setZoom((current) => clamp(current + delta, 11, 18));
+    hasUserInteractedRef.current = true;
+    setZoom((current) => clamp(current + delta, MIN_ZOOM, MAX_ZOOM));
   }
 
   function recenterMap(): void {
-    setMapCenter(recenterTarget);
+    hasUserInteractedRef.current = true;
+    if (userLocation) {
+      setMapCenter(userLocation);
+      return;
+    }
+    if (center) {
+      setMapCenter(center);
+      return;
+    }
+    setMapCenter(getPreferredCenter(incidents, null));
   }
 
   async function toggleFullscreen(): Promise<void> {
@@ -582,7 +689,12 @@ export function IncidentMapSurface({
 
   function handlePointerDown(event: ReactPointerEvent<HTMLDivElement>): void {
     const target = event.target;
-    if (target instanceof Element && target.closest("[data-map-marker='true']")) {
+    if (
+      target instanceof Element &&
+      (target.closest("[data-map-marker='true']") ||
+        target.closest("[data-map-popup='true']") ||
+        target.closest("[data-map-controls='true']"))
+    ) {
       return;
     }
 
@@ -598,7 +710,7 @@ export function IncidentMapSurface({
 
   function handlePointerMove(event: ReactPointerEvent<HTMLDivElement>): void {
     const dragState = dragStateRef.current;
-    if (!dragState || dragState.pointerId !== event.pointerId || scale === 0) {
+    if (!dragState || dragState.pointerId !== event.pointerId) {
       return;
     }
 
@@ -607,10 +719,15 @@ export function IncidentMapSurface({
 
     if (!isDragging && (Math.abs(deltaX) > 3 || Math.abs(deltaY) > 3)) {
       setIsDragging(true);
+      hasUserInteractedRef.current = true;
     }
 
-    const nextTileX = longitudeToTile(dragState.center.longitude, zoom) - deltaX / (TILE_SIZE * scale);
-    const nextTileY = latitudeToTile(dragState.center.latitude, zoom) - deltaY / (TILE_SIZE * scale);
+    const nextTileX = longitudeToTile(dragState.center.longitude, zoom) - deltaX / TILE_SIZE;
+    const nextTileY = clamp(
+      latitudeToTile(dragState.center.latitude, zoom) - deltaY / TILE_SIZE,
+      0,
+      worldTileCount,
+    );
 
     setMapCenter({
       latitude: clampLatitude(tileToLatitude(nextTileY, zoom)),
@@ -632,7 +749,15 @@ export function IncidentMapSurface({
     }
 
     if (!moved) {
-      onSelectIncident?.(null);
+      const target = event.target;
+      const clickedInteractive =
+        target instanceof Element &&
+        (target.closest("[data-map-marker='true']") ||
+          target.closest("[data-map-popup='true']") ||
+          target.closest("[data-map-controls='true']"));
+      if (!clickedInteractive) {
+        onSelectIncident?.(null);
+      }
     }
 
     window.setTimeout(() => {
@@ -643,142 +768,236 @@ export function IncidentMapSurface({
   return (
     <div
       ref={containerRef}
-      className="relative h-[58vh] min-h-[420px] overflow-hidden rounded-[30px] border border-white/20 bg-[#eef6fd] shadow-[0_18px_65px_rgba(11,35,68,0.14)] lg:h-[calc(100vh-13rem)]"
+      data-map-canvas="true"
+      className={`relative h-[56vh] min-h-[380px] w-full overflow-hidden rounded-3xl border border-white/[0.1] bg-[#0a121f] shadow-[0_22px_65px_rgba(0,0,0,0.45)] touch-none select-none lg:h-[calc(100vh-11.5rem)] lg:min-h-[540px] ${
+        isDragging ? "cursor-grabbing" : "cursor-grab"
+      }`}
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={finishDrag}
+      onPointerCancel={finishDrag}
+      onDoubleClick={(event) => {
+        const target = event.target;
+        if (
+          target instanceof Element &&
+          (target.closest("[data-map-marker='true']") ||
+            target.closest("[data-map-popup='true']") ||
+            target.closest("[data-map-controls='true']"))
+        ) {
+          return;
+        }
+        adjustZoom(1);
+      }}
     >
-      <div className="absolute inset-0 bg-[radial-gradient(circle_at_top,rgba(160,205,255,0.3),transparent_34%),linear-gradient(180deg,rgba(252,254,255,0.96)_0%,rgba(236,244,251,0.86)_100%)]" />
-
-      <div
-        className={`absolute left-0 top-0 origin-top-left touch-none ${isDragging ? "cursor-grabbing" : "cursor-grab"}`}
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={finishDrag}
-        onPointerCancel={finishDrag}
-        onPointerLeave={finishDrag}
-        style={{
-          width: `${MAP_SIZE}px`,
-          height: `${MAP_SIZE}px`,
-          transform: `translate(${translateX}px, ${translateY}px) scale(${scale})`,
-        }}
-      >
-        {Array.from({ length: GRID_SIZE * GRID_SIZE }, (_, index) => {
-          const column = index % GRID_SIZE;
-          const row = Math.floor(index / GRID_SIZE);
-          const x = startTileX + column;
-          const y = startTileY + row;
-
-          return (
-            <Image
-              key={`${tileStyle}-${zoom}-${x}-${y}`}
-              src={getTileUrl(tileStyle, zoom, x, y)}
-              alt=""
-              width={TILE_SIZE}
-              height={TILE_SIZE}
-              unoptimized
-              draggable={false}
-              className="absolute h-64 w-64 max-w-none select-none saturate-[1.06] brightness-[0.98] contrast-[1.01]"
-              style={{
-                left: `${column * TILE_SIZE}px`,
-                top: `${row * TILE_SIZE}px`,
-              }}
-            />
-          );
-        })}
-
-        <div className="absolute inset-0 bg-[linear-gradient(rgba(153,201,255,0.08)_1px,transparent_1px),linear-gradient(90deg,rgba(153,201,255,0.06)_1px,transparent_1px)] bg-[size:128px_128px] mix-blend-screen opacity-20" />
-
-        {showHeatmap
-          ? heatmapPoints.map((point, index) => {
-              const left = (longitudeToTile(point.longitude, zoom) - startTileX) * TILE_SIZE;
-              const top = (latitudeToTile(point.latitude, zoom) - startTileY) * TILE_SIZE;
-              const intensity = Math.max(1, Math.min(10, point.intensity));
-              const radius = 38 + intensity * 12;
-              return (
-                <div
-                  key={`heat-${index}-${point.latitude}-${point.longitude}`}
-                  className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded-full"
-                  style={{
-                    left: `${left}px`,
-                    top: `${top}px`,
-                    width: `${radius * 2}px`,
-                    height: `${radius * 2}px`,
-                    background:
-                      "radial-gradient(circle, rgba(255,70,56,0.58) 0%, rgba(254,203,0,0.34) 45%, rgba(254,203,0,0) 75%)",
-                  }}
-                />
-              );
-            })
-          : null}
-
-        {markers.map((marker) => {
-          const selected = marker.id === selectedIncidentId;
-          const markerScale = getMarkerScale(marker.severity, selected);
-          const markerColor = getMarkerDisplayColor(marker.severity, selected);
-
-          return (
-            <button
-              key={marker.id}
-              type="button"
-              data-map-marker="true"
-              onClick={() => {
-                if (!isDragging) {
-                  onSelectIncident?.(selected ? null : marker.id);
-                }
-              }}
-              className="group absolute flex h-14 w-14 -translate-x-1/2 -translate-y-full items-center justify-center rounded-full"
-              style={{
-                left: `${marker.left}px`,
-                top: `${marker.top}px`,
-              }}
-              aria-label={marker.title}
-            >
-              <span
-                className="pointer-events-none relative block h-11 w-9 origin-bottom transition-transform duration-300 group-hover:scale-110"
-                style={{
-                  filter: `drop-shadow(0 0 18px ${markerColor})`,
-                  transform: `scale(${markerScale})`,
-                }}
-              >
-                <span
-                  className="absolute left-1/2 top-[2px] h-7 w-7 -translate-x-1/2 rounded-full border-2 border-white shadow-[0_6px_16px_rgba(15,23,42,0.22)]"
-                  style={{
-                    backgroundColor: markerColor,
-                  }}
-                />
-                <span
-                  className="absolute left-1/2 top-[18px] h-4 w-4 -translate-x-1/2 rotate-45 rounded-[4px] border-b-2 border-r-2 border-white"
-                  style={{
-                    backgroundColor: markerColor,
-                  }}
-                />
-                <span className="absolute left-1/2 top-[9px] h-2.5 w-2.5 -translate-x-1/2 rounded-full bg-white/95" />
-              </span>
-            </button>
-          );
-        })}
-
-        {userLocation ? (
-          <div
-            className="absolute -translate-x-1/2 -translate-y-1/2"
+      {/* 1:1 Native Viewport Tiles */}
+      <div className="pointer-events-none absolute inset-0 overflow-hidden bg-[#0c1626]">
+        {tiles.map((tile) => (
+          <Image
+            key={tile.key}
+            src={tile.url}
+            alt=""
+            width={TILE_SIZE}
+            height={TILE_SIZE}
+            unoptimized
+            draggable={false}
+            className={`absolute h-[256px] w-[256px] max-w-none select-none ${
+              tileStyle === "osm"
+                ? "brightness-[0.94] contrast-[1.03] saturate-[1.04]"
+                : tileStyle === "light"
+                  ? "brightness-[0.96] contrast-[1.02]"
+                  : ""
+            }`}
             style={{
-              left: `${(longitudeToTile(userLocation.longitude, zoom) - startTileX) * TILE_SIZE}px`,
-              top: `${(latitudeToTile(userLocation.latitude, zoom) - startTileY) * TILE_SIZE}px`,
+              left: `${tile.left}px`,
+              top: `${tile.top}px`,
             }}
-          >
-            <span className="block h-6 w-6 rounded-full border-2 border-white bg-[#7db2ff] shadow-[0_0_0_10px_rgba(125,178,255,0.2)]" />
-          </div>
-        ) : null}
+          />
+        ))}
       </div>
 
-      <div className="pointer-events-none absolute inset-x-0 top-0 flex flex-wrap items-start justify-between gap-2 p-4">
-        <div className="rounded-full border border-white/60 bg-[rgba(255,255,255,0.92)] px-3 py-1 text-[11px] uppercase tracking-[0.2em] text-[#27425d] shadow-sm backdrop-blur">
-          {cityLabel ?? "Bản đồ thành phố"}
+      {/* Heatmap layer */}
+      {showHeatmap && containerSize.width > 0
+        ? heatmapPoints.map((point, index) => {
+            const left = longitudeToTile(point.longitude, zoom) * TILE_SIZE - viewLeft;
+            const top = latitudeToTile(point.latitude, zoom) * TILE_SIZE - viewTop;
+            const intensity = Math.max(1, Math.min(10, point.intensity));
+            const radius = 36 + intensity * 11;
+            return (
+              <div
+                key={`heat-${index}-${point.latitude}-${point.longitude}`}
+                className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded-full"
+                style={{
+                  left: `${left}px`,
+                  top: `${top}px`,
+                  width: `${radius * 2}px`,
+                  height: `${radius * 2}px`,
+                  background:
+                    "radial-gradient(circle, rgba(255,70,56,0.58) 0%, rgba(254,203,0,0.34) 45%, rgba(254,203,0,0) 75%)",
+                }}
+              />
+            );
+          })
+        : null}
+
+      {/* In-app Route SVG Overlay */}
+      {routeSvgData ? (
+        <svg
+          data-map-route-svg="true"
+          className="pointer-events-none absolute inset-0 z-[5] h-full w-full overflow-visible"
+          width={containerSize.width}
+          height={containerSize.height}
+          viewBox={`0 0 ${containerSize.width} ${containerSize.height}`}
+        >
+          <defs>
+            <filter id="citypulse-route-glow" x="-20%" y="-20%" width="140%" height="140%">
+              <feGaussianBlur stdDeviation="3.5" result="blur" />
+              <feMerge>
+                <feMergeNode in="blur" />
+                <feMergeNode in="SourceGraphic" />
+              </feMerge>
+            </filter>
+          </defs>
+
+          <polyline
+            fill="none"
+            stroke="rgba(37, 99, 235, 0.42)"
+            strokeWidth="10"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            points={routeSvgData.pointsAttr}
+            filter="url(#citypulse-route-glow)"
+          />
+          <polyline
+            fill="none"
+            stroke="#06090f"
+            strokeWidth="6.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            points={routeSvgData.pointsAttr}
+          />
+          <polyline
+            fill="none"
+            stroke="#60a5fa"
+            strokeWidth="4"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            strokeDasharray={route?.mode === "fallback" ? "8 6" : undefined}
+            points={routeSvgData.pointsAttr}
+          />
+
+          {/* Destination ring */}
+          <circle
+            cx={routeSvgData.destPx.x}
+            cy={routeSvgData.destPx.y}
+            r="16"
+            fill="rgba(32, 148, 243, 0.16)"
+            stroke="#60a5fa"
+            strokeWidth="2.5"
+          />
+
+          {/* Origin dot */}
+          <circle
+            cx={routeSvgData.originPx.x}
+            cy={routeSvgData.originPx.y}
+            r="8"
+            fill="#10b981"
+            stroke="#ffffff"
+            strokeWidth="2.5"
+          />
+        </svg>
+      ) : null}
+
+      {routeSvgData ? (
+        <div
+          className="pointer-events-none absolute z-[6] -translate-x-1/2 -translate-y-[calc(100%+12px)] whitespace-nowrap rounded-full border border-emerald-400/50 bg-[#06090f]/92 px-2.5 py-1 text-[10px] font-bold text-emerald-200 shadow-lg"
+          style={{
+            left: `${routeSvgData.originPx.x}px`,
+            top: `${routeSvgData.originPx.y}px`,
+          }}
+        >
+          Điểm xuất phát
         </div>
+      ) : null}
+
+      {/* Incident Markers */}
+      {markers.map((marker) => {
+        const selected = marker.id === selectedIncidentId;
+        const markerScale = getMarkerScale(marker.severity, selected);
+        const markerColor = getMarkerDisplayColor(marker.severity, selected);
+
+        return (
+          <button
+            key={marker.id}
+            type="button"
+            data-map-marker="true"
+            onClick={() => {
+              if (!isDragging) {
+                onSelectIncident?.(selected ? null : marker.id);
+              }
+            }}
+            className={`group absolute flex h-12 w-12 -translate-x-1/2 -translate-y-full items-center justify-center rounded-full ${
+              selected ? "z-[12]" : "z-[8]"
+            }`}
+            style={{
+              left: `${marker.left}px`,
+              top: `${marker.top}px`,
+            }}
+            aria-label={marker.title}
+          >
+            <span
+              className="pointer-events-none relative block h-10 w-8 origin-bottom transition-transform duration-200 group-hover:scale-110"
+              style={{
+                filter: `drop-shadow(0 0 14px ${markerColor})`,
+                transform: `scale(${markerScale})`,
+              }}
+            >
+              <span
+                className="absolute left-1/2 top-[2px] h-6 w-6 -translate-x-1/2 rounded-full border-2 border-white shadow-[0_6px_14px_rgba(15,23,42,0.3)]"
+                style={{
+                  backgroundColor: markerColor,
+                }}
+              />
+              <span
+                className="absolute left-1/2 top-[16px] h-3.5 w-3.5 -translate-x-1/2 rotate-45 rounded-[3px] border-b-2 border-r-2 border-white"
+                style={{
+                  backgroundColor: markerColor,
+                }}
+              />
+              <span className="absolute left-1/2 top-[8px] h-2 w-2 -translate-x-1/2 rounded-full bg-white/95" />
+            </span>
+          </button>
+        );
+      })}
+
+      {/* User GPS Indicator */}
+      {userLocation && containerSize.width > 0 ? (
+        <div
+          className="pointer-events-none absolute z-[9] -translate-x-1/2 -translate-y-1/2"
+          style={{
+            left: `${longitudeToTile(userLocation.longitude, zoom) * TILE_SIZE - viewLeft}px`,
+            top: `${latitudeToTile(userLocation.latitude, zoom) * TILE_SIZE - viewTop}px`,
+          }}
+        >
+          <span className="block h-5 w-5 rounded-full border-2 border-white bg-[#2563eb] shadow-[0_0_0_8px_rgba(37,99,235,0.28)]" />
+        </div>
+      ) : null}
+
+      {/* Top HUD Bar */}
+      <div
+        data-map-controls="true"
+        className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-wrap items-start justify-between gap-2 p-3 sm:p-4"
+      >
+        <div className="pointer-events-auto inline-flex items-center gap-2 rounded-full border border-white/15 bg-[#06090f]/88 px-3 py-1.5 text-[11px] font-semibold tracking-[0.06em] text-slate-100 shadow-lg backdrop-blur">
+          <span className="h-2 w-2 rounded-full bg-emerald-400" aria-hidden="true" />
+          <span>{cityLabel ?? "Bản đồ sự cố đô thị"}</span>
+        </div>
+
         <div className="pointer-events-auto flex items-center gap-2">
           {onTileStyleChange ? (
-            <div className="flex overflow-hidden rounded-full border border-white/60 bg-[rgba(255,255,255,0.94)] text-[11px] font-semibold text-[#17324c] shadow-sm backdrop-blur">
+            <div className="flex overflow-hidden rounded-full border border-white/15 bg-[#06090f]/90 text-[11px] font-semibold text-slate-200 shadow-lg backdrop-blur">
               {(
                 [
-                  ["osm", "OSM chuẩn"],
+                  ["osm", "OSM"],
                   ["light", "Sáng"],
                   ["satellite", "Vệ tinh"],
                 ] as const
@@ -789,8 +1008,8 @@ export function IncidentMapSurface({
                   onClick={() => onTileStyleChange(styleKey)}
                   className={
                     tileStyle === styleKey
-                      ? "bg-[#17324c] px-2.5 py-1 text-white"
-                      : "px-2.5 py-1 transition hover:bg-white"
+                      ? "bg-primary px-2.5 py-1.5 text-[#04152d]"
+                      : "px-2.5 py-1.5 transition hover:bg-white/10 hover:text-white"
                   }
                 >
                   {label}
@@ -798,13 +1017,15 @@ export function IncidentMapSurface({
               ))}
             </div>
           ) : null}
-          <div className="hidden rounded-full border border-white/60 bg-[rgba(255,255,255,0.92)] px-3 py-1 text-[11px] uppercase tracking-[0.2em] text-[#27425d] shadow-sm backdrop-blur sm:block">
-            Kéo để di chuyển | Thu phóng {zoom}
+
+          <div className="hidden rounded-full border border-white/15 bg-[#06090f]/88 px-3 py-1.5 text-[11px] font-medium text-slate-200 shadow-lg backdrop-blur sm:block">
+            Thu phóng {zoom}
           </div>
         </div>
       </div>
 
-      <div className="absolute right-4 top-14 z-10 flex flex-col gap-2">
+      {/* Right-side Map Controls */}
+      <div data-map-controls="true" className="absolute right-3 top-14 z-10 flex flex-col gap-2 sm:right-4">
         <button
           type="button"
           onClick={() => void toggleFullscreen()}
@@ -814,14 +1035,14 @@ export function IncidentMapSurface({
         >
           <MapControlIcon label={isFullscreen ? "Thu nhỏ bản đồ" : "Toàn màn hình"}>
             {isFullscreen ? (
-              <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2.2">
+              <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2.2">
                 <path d="M9 15H5v4" />
                 <path d="M15 9h4V5" />
                 <path d="M5 19l5-5" />
                 <path d="M19 5l-5 5" />
               </svg>
             ) : (
-              <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2.2">
+              <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2.2">
                 <path d="M9 3H5v4" />
                 <path d="M15 3h4v4" />
                 <path d="M9 21H5v-4" />
@@ -843,7 +1064,7 @@ export function IncidentMapSurface({
           title="Định vị lại vị trí"
         >
           <MapControlIcon label="Định vị lại vị trí">
-            <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2.2">
+            <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2.2">
               <circle cx="12" cy="12" r="3.5" />
               <path d="M12 2v3" />
               <path d="M12 19v3" />
@@ -854,15 +1075,15 @@ export function IncidentMapSurface({
           </MapControlIcon>
         </button>
 
-        <div className="overflow-hidden rounded-2xl border border-white/60 bg-[rgba(255,255,255,0.94)] shadow-[0_10px_30px_rgba(15,36,63,0.12)] backdrop-blur">
+        <div className="overflow-hidden rounded-xl border border-white/15 bg-[#0d131d]/92 shadow-[0_10px_28px_rgba(0,0,0,0.45)] backdrop-blur">
           <button
             type="button"
             onClick={() => adjustZoom(1)}
-            className="block w-11 px-3 py-2 text-[#17324c] transition hover:bg-white"
+            className="block w-10 px-2.5 py-2 text-slate-100 transition hover:bg-[#151e2c]"
             aria-label="Phóng to bản đồ"
             title="Phóng to bản đồ"
           >
-            <svg viewBox="0 0 24 24" className="mx-auto h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2.4">
+            <svg viewBox="0 0 24 24" className="mx-auto h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2.4">
               <path d="M12 5v14" />
               <path d="M5 12h14" />
             </svg>
@@ -870,23 +1091,29 @@ export function IncidentMapSurface({
           <button
             type="button"
             onClick={() => adjustZoom(-1)}
-            className="block w-11 border-t border-slate-200 px-3 py-2 text-[#17324c] transition hover:bg-white"
+            className="block w-10 border-t border-white/10 px-2.5 py-2 text-slate-100 transition hover:bg-[#151e2c]"
             aria-label="Thu nhỏ bản đồ"
             title="Thu nhỏ bản đồ"
           >
-            <svg viewBox="0 0 24 24" className="mx-auto h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2.4">
+            <svg viewBox="0 0 24 24" className="mx-auto h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2.4">
               <path d="M5 12h14" />
             </svg>
           </button>
         </div>
       </div>
 
+      {/* Compact Pin Preview */}
       {selectedIncident && popupPosition ? (
-        <IncidentPopup
+        <CompactIncidentPreview
           incident={selectedIncident}
           position={popupPosition}
-          onVoteIncident={onVoteIncident}
-          onCommentIncident={onCommentIncident}
+          isMobileLayout={isMobileLayout}
+          isWatching={watchedSet.has(selectedIncident.id)}
+          watchPending={watchPendingId === selectedIncident.id}
+          hasActiveRoute={Boolean(route && route.geometry.length > 0)}
+          onClose={() => onSelectIncident?.(null)}
+          onRequestDirections={onRequestDirections}
+          onToggleWatchIncident={onToggleWatchIncident}
         />
       ) : null}
     </div>

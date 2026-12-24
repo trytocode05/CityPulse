@@ -5,6 +5,7 @@
  */
 
 export type Role = "CITIZEN" | "MODERATOR" | "OFFICIAL" | "ADMIN";
+export type UserRole = Role;
 
 export type ApiIncidentStatus =
   | "REPORTED"
@@ -258,7 +259,69 @@ export type NotificationType =
   | "INCIDENT_ASSIGNED"
   | "INCIDENT_REOPENED"
   | "SLA_ALERT"
-  | "RESOLUTION_VERIFIED";
+  | "RESOLUTION_VERIFIED"
+  | "AREA_ALERT";
+
+export type RoutePoint = {
+  latitude: number;
+  longitude: number;
+};
+
+export type RouteStep = {
+  instruction: string;
+  distanceMeters: number;
+  durationSeconds: number;
+};
+
+export type RouteResponse = {
+  distanceMeters: number;
+  durationSeconds: number;
+  mode: "osrm" | "fallback" | string;
+  geometry: RoutePoint[];
+  steps: RouteStep[];
+};
+
+export type CivicHotspot = {
+  district: string;
+  openCount: number;
+  criticalCount: number;
+  topCategory: string;
+};
+
+export type CivicInsightsResponse = {
+  totalIncidents: number;
+  openIncidents: number;
+  resolvedIncidents: number;
+  resolutionRatePercent: number;
+  avgResolutionHours: number;
+  slaCompliancePercent: number;
+  hotspots: CivicHotspot[];
+  recentVerifiedCount: number;
+};
+
+export type WatchStatusResponse = {
+  watching: boolean;
+  watcherCount: number;
+};
+
+export type WatchedArea = {
+  id: string;
+  label: string;
+  district: string;
+  latitude: number | null;
+  longitude: number | null;
+  radiusMeters: number;
+  matchingOpenCount: number;
+  createdAt: string;
+};
+
+export type CreateWatchedAreaInput = {
+  label: string;
+  district: string;
+  latitude?: number | null;
+  longitude?: number | null;
+  radiusMeters?: number;
+};
 
 export type NotificationItem = {
   id: string;
@@ -495,10 +558,32 @@ export type RequestOptions = {
   body?: BodyInit | null;
   headers?: HeadersInit;
   token?: string | null;
+  skipAuthExpiredEvent?: boolean;
 };
 
 const DEFAULT_API_BASE_URL = "http://localhost:8080";
 const AUTH_STORAGE_KEY = "citypulse_auth";
+export const AUTH_EXPIRED_EVENT = "citypulse:auth-expired";
+export const AUTH_CHANGED_EVENT = "citypulse:auth-changed";
+
+function dispatchAuthEvent(eventName: string): void {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent(eventName));
+  }
+}
+
+function handleUnauthorizedResponse(path: string, hasBearerToken: boolean, skipEvent = false): void {
+  if (!hasBearerToken) {
+    return;
+  }
+  if (path.startsWith("/api/auth/login") || path.startsWith("/api/auth/register")) {
+    return;
+  }
+  clearAuthSession();
+  if (!skipEvent) {
+    dispatchAuthEvent(AUTH_EXPIRED_EVENT);
+  }
+}
 
 export function getApiBaseUrl(): string {
   const value = process.env.NEXT_PUBLIC_API_BASE_URL?.trim();
@@ -513,7 +598,7 @@ export function getMediaUrl(path: string): string {
 }
 
 async function requestJson<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const { method = "GET", body = null, headers = {}, token = null } = options;
+  const { method = "GET", body = null, headers = {}, token = null, skipAuthExpiredEvent = false } = options;
   const requestHeaders = new Headers(headers);
 
   if (!requestHeaders.has("Content-Type") && body && !(body instanceof FormData)) {
@@ -523,12 +608,24 @@ async function requestJson<T>(path: string, options: RequestOptions = {}): Promi
     requestHeaders.set("Authorization", `Bearer ${token}`);
   }
 
-  const response = await fetch(`${getApiBaseUrl()}${path}`, {
-    method,
-    body,
-    headers: requestHeaders,
-    cache: "no-store",
-  });
+  let response: Response;
+  try {
+    response = await fetch(`${getApiBaseUrl()}${path}`, {
+      method,
+      body,
+      headers: requestHeaders,
+      cache: "no-store",
+    });
+  } catch {
+    throw new ApiError(
+      "Không thể kết nối tới máy chủ CityPulse. Vui lòng kiểm tra kết nối mạng và thử lại.",
+      0,
+    );
+  }
+
+  if (response.status === 401) {
+    handleUnauthorizedResponse(path, Boolean(token), skipAuthExpiredEvent);
+  }
 
   if (!response.ok) {
     const message = await parseErrorMessage(response);
@@ -547,12 +644,37 @@ async function requestJson<T>(path: string, options: RequestOptions = {}): Promi
   return JSON.parse(text) as T;
 }
 
+function defaultStatusMessage(status: number): string {
+  switch (status) {
+    case 400:
+      return "Dữ liệu gửi lên không hợp lệ. Vui lòng kiểm tra lại.";
+    case 401:
+      return "Phiên đăng nhập đã hết hạn hoặc không hợp lệ. Vui lòng đăng nhập lại.";
+    case 403:
+      return "Bạn không có quyền thực hiện thao tác này.";
+    case 404:
+      return "Không tìm thấy dữ liệu được yêu cầu.";
+    case 409:
+      return "Dữ liệu bị trùng lặp hoặc xung đột trạng thái.";
+    case 429:
+      return "Bạn thao tác quá nhanh. Vui lòng thử lại sau ít phút.";
+    default:
+      return status >= 500
+        ? "Hệ thống máy chủ đang gặp sự cố. Vui lòng thử lại sau."
+        : `Yêu cầu thất bại (mã ${status}).`;
+  }
+}
+
 async function parseErrorMessage(response: Response): Promise<string> {
   try {
-    const payload = (await response.json()) as { message?: string };
-    return payload.message?.trim() || `Yêu cầu thất bại (mã ${response.status})`;
+    const payload = (await response.json()) as { message?: string; error?: string };
+    const msg = payload.message?.trim();
+    if (msg) {
+      return msg;
+    }
+    return defaultStatusMessage(response.status);
   } catch {
-    return `Yêu cầu thất bại (mã ${response.status})`;
+    return defaultStatusMessage(response.status);
   }
 }
 
@@ -681,6 +803,46 @@ export async function loginWithSocial(input: SocialLoginInput): Promise<AuthSess
 export async function getCurrentSession(token?: string | null): Promise<AuthSession> {
   const response = await requestJson<AuthSession>("/api/auth/me", { token });
   return normalizeSession(response);
+}
+
+/**
+ * Revokes the current JWT session on the server and clears local session state (best-effort).
+ */
+export async function logoutSession(token?: string | null): Promise<void> {
+  const authToken = token ?? readAuthToken();
+  try {
+    if (authToken) {
+      await requestJson<{ message?: string }>("/api/auth/logout", {
+        method: "POST",
+        token: authToken,
+        skipAuthExpiredEvent: true,
+      });
+    }
+  } catch {
+    // Best-effort revocation: always clear local session even if token already expired or server unreachable
+  } finally {
+    clearAuthSession();
+  }
+}
+
+/**
+ * Increments user's token version to revoke all active sessions across devices, then clears local session.
+ */
+export async function logoutAllSessions(token?: string | null): Promise<{ message: string }> {
+  const authToken = token ?? readAuthToken();
+  if (!authToken) {
+    clearAuthSession();
+    return { message: "Đã đăng xuất khỏi tất cả thiết bị." };
+  }
+  try {
+    return await requestJson<{ message: string }>("/api/auth/logout-all", {
+      method: "POST",
+      token: authToken,
+      skipAuthExpiredEvent: true,
+    });
+  } finally {
+    clearAuthSession();
+  }
 }
 
 export async function updateProfile(input: UpdateProfileInput, token: string): Promise<AuthSession> {
@@ -1082,12 +1244,23 @@ export async function exportIncidentsCsv(
   if (filters?.q?.trim()) searchParams.set("q", filters.q.trim());
 
   const query = searchParams.size > 0 ? `?${searchParams.toString()}` : "";
-  const response = await fetch(`${getApiBaseUrl()}/api/admin/incidents/export${query}`, {
-    headers: {
-      Authorization: `Bearer ${token}`,
-    },
-    cache: "no-store",
-  });
+  let response: Response;
+  try {
+    response = await fetch(`${getApiBaseUrl()}/api/admin/incidents/export${query}`, {
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+      cache: "no-store",
+    });
+  } catch {
+    throw new ApiError(
+      "Không thể kết nối tới máy chủ để xuất báo cáo CSV. Vui lòng thử lại.",
+      0,
+    );
+  }
+  if (response.status === 401) {
+    handleUnauthorizedResponse(`/api/admin/incidents/export${query}`, Boolean(token));
+  }
   if (!response.ok) {
     const message = await parseErrorMessage(response);
     throw new ApiError(message, response.status);
@@ -1143,6 +1316,121 @@ export function reverseGeocode(latitude: number, longitude: number): Promise<Rev
     longitude: String(longitude),
   });
   return requestJson<ReverseGeocodingResult>(`/api/geocoding/reverse?${searchParams.toString()}`);
+}
+
+/**
+ * Fetches driving directions and turn-by-turn steps between two coordinates.
+ */
+export function fetchRouteDirections(
+  fromLat: number,
+  fromLon: number,
+  toLat: number,
+  toLon: number,
+): Promise<RouteResponse> {
+  const searchParams = new URLSearchParams({
+    fromLat: String(fromLat),
+    fromLon: String(fromLon),
+    toLat: String(toLat),
+    toLon: String(toLon),
+  });
+  return requestJson<RouteResponse>(`/api/geocoding/route?${searchParams.toString()}`);
+}
+
+/**
+ * Fetches public real-time civic transparency insights.
+ */
+export function fetchCivicInsights(): Promise<CivicInsightsResponse> {
+  return requestJson<CivicInsightsResponse>("/api/incidents/civic-insights");
+}
+
+function resolveRequiredToken(token?: string | null): string {
+  const authToken = token ?? readAuthToken();
+  if (!authToken) {
+    throw new ApiError("Vui lòng đăng nhập để sử dụng tính năng này.", 401);
+  }
+  return authToken;
+}
+
+/**
+ * Returns incidents currently watched/followed by the signed-in user.
+ */
+export async function fetchWatchedIncidents(token?: string | null): Promise<Incident[]> {
+  const authToken = resolveRequiredToken(token);
+  const response = await requestJson<IncidentResponse[]>("/api/incidents/watched", {
+    token: authToken,
+  });
+  return response.map(normalizeIncident);
+}
+
+/**
+ * Returns watch status and watcher count for a single incident.
+ */
+export function fetchIncidentWatchStatus(
+  id: string,
+  token?: string | null,
+): Promise<WatchStatusResponse> {
+  const authToken = resolveRequiredToken(token);
+  return requestJson<WatchStatusResponse>(`/api/incidents/${id}/watch-status`, {
+    token: authToken,
+  });
+}
+
+/**
+ * Subscribes the current user to status updates for an incident.
+ */
+export function watchIncident(id: string, token?: string | null): Promise<WatchStatusResponse> {
+  const authToken = resolveRequiredToken(token);
+  return requestJson<WatchStatusResponse>(`/api/incidents/${id}/watch`, {
+    method: "POST",
+    token: authToken,
+  });
+}
+
+/**
+ * Unsubscribes the current user from an incident watchlist.
+ */
+export function unwatchIncident(id: string, token?: string | null): Promise<WatchStatusResponse> {
+  const authToken = resolveRequiredToken(token);
+  return requestJson<WatchStatusResponse>(`/api/incidents/${id}/watch`, {
+    method: "DELETE",
+    token: authToken,
+  });
+}
+
+/**
+ * Returns watched areas configured by the signed-in user.
+ */
+export function fetchWatchedAreas(token?: string | null): Promise<WatchedArea[]> {
+  const authToken = resolveRequiredToken(token);
+  return requestJson<WatchedArea[]>("/api/watch-areas", {
+    token: authToken,
+  });
+}
+
+/**
+ * Creates a watched neighbourhood/district alert area.
+ */
+export function createWatchedArea(
+  payload: CreateWatchedAreaInput,
+  token?: string | null,
+): Promise<WatchedArea> {
+  const authToken = resolveRequiredToken(token);
+  return requestJson<WatchedArea>("/api/watch-areas", {
+    method: "POST",
+    token: authToken,
+    body: JSON.stringify(payload),
+  });
+}
+
+/**
+ * Deletes a watched area belonging to the signed-in user.
+ */
+export function deleteWatchedArea(id: string, token?: string | null): Promise<void> {
+  const authToken = resolveRequiredToken(token);
+  return requestJson<void>(`/api/watch-areas/${id}`, {
+    method: "DELETE",
+    token: authToken,
+  });
 }
 
 export function getNotifications(token: string, limit = 20): Promise<NotificationItem[]> {
@@ -1307,6 +1595,7 @@ export function writeAuthSession(session: AuthSession): void {
     return;
   }
   window.localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(normalizeSession(session)));
+  dispatchAuthEvent(AUTH_CHANGED_EVENT);
 }
 
 /**
@@ -1327,6 +1616,7 @@ export function writeAuthToken(token: string): void {
         role: "CITIZEN" as Role,
       }),
     );
+    dispatchAuthEvent(AUTH_CHANGED_EVENT);
   }
 }
 
@@ -1338,4 +1628,5 @@ export function clearAuthSession(): void {
     return;
   }
   window.localStorage.removeItem(AUTH_STORAGE_KEY);
+  dispatchAuthEvent(AUTH_CHANGED_EVENT);
 }

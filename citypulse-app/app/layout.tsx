@@ -1,16 +1,10 @@
 import type { Metadata } from "next";
-import { Be_Vietnam_Pro } from "next/font/google";
 import "./globals.css";
 
-const beVietnamPro = Be_Vietnam_Pro({
-  subsets: ["latin", "vietnamese"],
-  weight: ["400", "500", "600", "700", "800"],
-});
-
 export const metadata: Metadata = {
-  title: "CityPulse | Nền tảng báo cáo sự cố đô thị",
+  title: "CityPulse | Hệ thống phản ánh & điều phối sự cố đô thị",
   description:
-    "Báo cáo, theo dõi và phối hợp xử lý sự cố đô thị trên một bản đồ chung dành cho người dân và đội vận hành.",
+    "Nền tảng bản đồ trực quan giúp người dân phản ánh sự cố, theo dõi khu vực quan tâm, chỉ đường tới hiện trường và phối hợp xử lý cùng cơ quan chức năng.",
 };
 
 export default function RootLayout({
@@ -20,7 +14,9 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="vi" className="h-full scroll-smooth" data-scroll-behavior="smooth">
-      <body className={`${beVietnamPro.className} min-h-full bg-black text-white`}>{children}</body>
+      <body className="min-h-full bg-[#06090f] font-sans text-slate-50 antialiased selection:bg-primary/30 selection:text-white">
+        {children}
+      </body>
     </html>
   );
 }

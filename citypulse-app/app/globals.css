@@ -1,20 +1,21 @@
 @import "tailwindcss";
 
 :root {
-  --background: #0e0e0e;
-  --foreground: #ffffff;
-  --text-secondary: #adaaaa;
-  --surface: #0e0e0e;
-  --surface-low: #131313;
-  --surface-card: #1a1919;
-  --surface-high: #20201f;
-  --surface-highest: #262626;
-  --surface-bright: #2c2c2c;
-  --outline: #767575;
-  --outline-variant: #484847;
+  --background: #06090f;
+  --foreground: #f8fafc;
+  --text-secondary: #94a3b8;
+  --surface: #06090f;
+  --surface-low: #0a0f18;
+  --surface-card: #0d131d;
+  --surface-high: #151e2c;
+  --surface-highest: #1c2638;
+  --surface-bright: #243044;
+  --outline: #64748b;
+  --outline-variant: #253247;
+  --border-subtle: rgba(255, 255, 255, 0.09);
   --primary: #85adff;
-  --primary-dim: #0070eb;
-  --primary-container: #00214f;
+  --primary-dim: #2563eb;
+  --primary-container: #0b2247;
   --secondary: #fecb00;
   --secondary-container: #745b00;
   --tertiary: #ff7162;
@@ -42,7 +43,7 @@
   --color-tertiary: var(--tertiary);
   --color-tertiary-container: var(--tertiary-container);
   --color-success: var(--success);
-  --font-sans: "Be Vietnam Pro", sans-serif;
+  --font-sans: "Be Vietnam Pro", "Inter", "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
 }
 
 * {
@@ -52,35 +53,37 @@
 html,
 body {
   min-height: 100%;
+  max-width: 100%;
+  overflow-x: clip;
 }
 
 body {
   color: var(--foreground);
-  font-family: "Be Vietnam Pro", sans-serif;
+  font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  background: #000;
+  background: var(--background);
 }
 
 .eyebrow {
-  font-size: 0.78rem;
+  font-size: 0.75rem;
   font-weight: 700;
-  letter-spacing: 0.12em;
+  letter-spacing: 0.14em;
   text-transform: uppercase;
 }
 
 .panel-soft {
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  background: rgba(255, 255, 255, 0.04);
-  backdrop-filter: blur(14px);
+  border: 1px solid var(--border-subtle);
+  background: rgba(13, 19, 29, 0.72);
+  backdrop-filter: blur(16px);
 }
 
 /* Liquid Glass Effect */
 .liquid-glass {
-  background: rgba(0, 0, 0, 0.4);
+  background: rgba(6, 9, 15, 0.56);
   background-blend-mode: luminosity;
-  backdrop-filter: blur(4px);
-  -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
   border: none;
   box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.1);
   position: relative;
@@ -88,15 +91,20 @@ body {
 }
 
 .liquid-glass::before {
-  content: '';
+  content: "";
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  padding: 1.4px;
-  background: linear-gradient(180deg,
-    rgba(255,255,255,0.3) 0%, rgba(255,255,255,0.1) 20%,
-    rgba(255,255,255,0) 40%, rgba(255,255,255,0) 60%,
-    rgba(255,255,255,0.1) 80%, rgba(255,255,255,0.3) 100%);
+  padding: 1.2px;
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.28) 0%,
+    rgba(255, 255, 255, 0.08) 20%,
+    rgba(255, 255, 255, 0) 40%,
+    rgba(255, 255, 255, 0) 60%,
+    rgba(255, 255, 255, 0.08) 80%,
+    rgba(255, 255, 255, 0.24) 100%
+  );
   -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
   -webkit-mask-composite: xor;
   mask-composite: exclude;
@@ -115,19 +123,28 @@ select {
   font: inherit;
 }
 
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible {
+  outline: 2px solid rgba(133, 173, 255, 0.7);
+  outline-offset: 2px;
+}
+
 .glass {
-  background: rgba(38, 38, 38, 0.42);
-  border: 1px solid rgba(72, 72, 71, 0.35);
+  background: rgba(13, 19, 29, 0.8);
+  border: 1px solid var(--border-subtle);
   backdrop-filter: blur(20px);
 }
 
 .panel {
-  border: 1px solid rgba(72, 72, 71, 0.2);
+  border: 1px solid var(--border-subtle);
   background: var(--surface-card);
 }
 
 .ghost-divider {
-  border-top: 1px solid rgba(72, 72, 71, 0.15);
+  border-top: 1px solid var(--border-subtle);
 }
 
 .status-pulse {
@@ -156,10 +173,11 @@ select {
 
 .city-grid-bg {
   background:
-    linear-gradient(rgba(255, 255, 255, 0.06) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(255, 255, 255, 0.06) 1px, transparent 1px),
-    linear-gradient(180deg, #090b10 0%, #0b1119 48%, #090b10 100%);
-  background-size: 64px 64px, 64px 64px, auto;
+    linear-gradient(rgba(255, 255, 255, 0.045) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.045) 1px, transparent 1px),
+    radial-gradient(circle at top right, rgba(37, 99, 235, 0.14), transparent 45%),
+    linear-gradient(180deg, #06090f 0%, #0a101b 52%, #06090f 100%);
+  background-size: 56px 56px, 56px 56px, auto, auto;
 }
 
 .city-hero-shell {
