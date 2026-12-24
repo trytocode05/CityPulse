@@ -19,13 +19,58 @@ export const primaryNav = [
   { href: "/report", label: "Báo cáo" },
   { href: "/my-reports", label: "Báo cáo của tôi" },
   { href: "/dashboard", label: "Tổng quan" },
+  { href: "/profile", label: "Hồ sơ" },
 ];
 
 export const adminNav = [
   { href: "/admin", label: "Vận hành" },
   { href: "/dashboard", label: "Phân tích" },
   { href: "/my-reports", label: "Góc người dùng" },
+  { href: "/profile", label: "Hồ sơ cá nhân" },
 ];
+
+export const categoryLabels: Record<string, string> = {
+  pothole: "Ổ gà, mặt đường hỏng",
+  flood: "Ngập nước",
+  garbage: "Rác thải",
+  broken_infra: "Hạ tầng hư hỏng",
+  traffic: "Giao thông bất thường",
+  pollution: "Ô nhiễm",
+  other: "Khác",
+};
+
+export function formatCategoryLabel(category: string): string {
+  return categoryLabels[category] ?? category.replaceAll("_", " ");
+}
+
+export const statusLabels: Record<IncidentStatus, string> = {
+  reported: "Mới báo cáo",
+  confirmed: "Đã xác nhận",
+  in_progress: "Đang xử lý",
+  resolved: "Đã xử lý",
+  rejected: "Từ chối",
+};
+
+export const severityLabels = {
+  LOW: "Thấp",
+  MEDIUM: "Trung bình",
+  HIGH: "Cao",
+  CRITICAL: "Khẩn cấp",
+} as const;
+
+export const slaStatusLabels = {
+  ON_TRACK: "Đúng tiến độ",
+  AT_RISK: "Sắp quá hạn",
+  BREACHED: "Quá hạn SLA",
+  MET: "Đạt SLA",
+} as const;
+
+export const roleLabels = {
+  CITIZEN: "Người dân",
+  MODERATOR: "Điều phối viên",
+  OFFICIAL: "Cán bộ xử lý",
+  ADMIN: "Quản trị viên",
+} as const;
 
 export const cityStats = [
   { label: "Tổng sự cố", value: "245", meta: "30 ngày gần nhất" },

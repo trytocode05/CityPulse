@@ -3,7 +3,8 @@
 import Image from "next/image";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
-import { getMediaUrl, type Incident } from "@/lib/api";
+import { getMediaUrl, type HeatmapPoint, type Incident } from "@/lib/api";
+import { formatCategoryLabel, severityLabels, slaStatusLabels, statusLabels } from "@/lib/site-data";
 
 const TILE_SIZE = 256;
 const GRID_SIZE = 5;
@@ -22,8 +23,14 @@ export type MapCoordinate = {
   longitude: number;
 };
 
+export type MapTileStyle = "osm" | "light" | "satellite";
+
 type IncidentMapSurfaceProps = {
   incidents: Incident[];
+  heatmapPoints?: HeatmapPoint[];
+  showHeatmap?: boolean;
+  tileStyle?: MapTileStyle;
+  onTileStyleChange?: (style: MapTileStyle) => void;
   center?: MapCoordinate | null;
   userLocation?: MapCoordinate | null;
   cityLabel?: string;
@@ -89,12 +96,23 @@ function tileToLatitude(tileY: number, zoom: number): number {
   return (180 / Math.PI) * Math.atan(Math.sinh(n));
 }
 
+function getTileUrl(style: MapTileStyle, zoom: number, x: number, y: number): string {
+  switch (style) {
+    case "light":
+      return `https://basemaps.cartocdn.com/light_all/${zoom}/${x}/${y}.png`;
+    case "satellite":
+      return `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${zoom}/${y}/${x}`;
+    default:
+      return `https://tile.openstreetmap.org/${zoom}/${x}/${y}.png`;
+  }
+}
+
 function formatCategory(category: string): string {
-  return category.replaceAll("_", " ");
+  return formatCategoryLabel(category);
 }
 
 function formatStatus(status: Incident["status"]): string {
-  return status.replaceAll("_", " ");
+  return statusLabels[status] ?? status.replaceAll("_", " ");
 }
 
 function formatIncidentTime(createdAt: string): string {
@@ -294,9 +312,18 @@ function IncidentPopup({
           <span
             className={`shrink-0 rounded-full border px-2.5 py-1 text-[11px] font-semibold uppercase tracking-[0.12em] ${getSeverityBadgeClass(incident.severity)}`}
           >
-            {incident.severity}
+            {severityLabels[incident.severity]}
           </span>
         </div>
+
+        {incident.slaStatus ? (
+          <div className="flex items-center justify-between gap-2 rounded-2xl border border-white/10 bg-white/[0.04] px-3 py-2 text-xs">
+            <span className="text-white/55">Tiến độ SLA</span>
+            <span className="font-semibold text-primary">
+              {slaStatusLabels[incident.slaStatus] ?? incident.slaStatus}
+            </span>
+          </div>
+        ) : null}
 
         <p className="text-sm leading-7 text-white/74">{incident.description}</p>
 
@@ -319,7 +346,7 @@ function IncidentPopup({
           <div className="mt-3 grid grid-cols-2 gap-2">
             <div className="rounded-2xl bg-white/[0.04] px-3 py-3">
               <p className="text-[11px] uppercase tracking-[0.12em] text-white/38">Quan tâm</p>
-              <p className="mt-1 text-base font-semibold">{incident.votes} lượt vote</p>
+              <p className="mt-1 text-base font-semibold">{incident.votes} lượt quan tâm</p>
             </div>
             <div className="rounded-2xl bg-white/[0.04] px-3 py-3">
               <p className="text-[11px] uppercase tracking-[0.12em] text-white/38">Bình luận</p>
@@ -354,7 +381,7 @@ function IncidentPopup({
         <div className="grid grid-cols-3 gap-2 text-center">
           <div className="rounded-2xl bg-white/[0.04] px-2 py-2.5">
             <p className="text-[11px] uppercase tracking-[0.12em] text-white/38">Trạng thái</p>
-            <p className="mt-1 truncate text-xs font-semibold capitalize">{formatStatus(incident.status)}</p>
+            <p className="mt-1 truncate text-xs font-semibold">{formatStatus(incident.status)}</p>
           </div>
           <div className="rounded-2xl bg-white/[0.04] px-2 py-2.5">
             <p className="text-[11px] uppercase tracking-[0.12em] text-white/38">Người báo cáo</p>
@@ -384,6 +411,10 @@ function IncidentPopup({
 
 export function IncidentMapSurface({
   incidents,
+  heatmapPoints = [],
+  showHeatmap = false,
+  tileStyle = "osm",
+  onTileStyleChange,
   center,
   userLocation,
   cityLabel,
@@ -637,8 +668,8 @@ export function IncidentMapSurface({
 
           return (
             <Image
-              key={`${zoom}-${x}-${y}`}
-              src={`https://tile.openstreetmap.org/${zoom}/${x}/${y}.png`}
+              key={`${tileStyle}-${zoom}-${x}-${y}`}
+              src={getTileUrl(tileStyle, zoom, x, y)}
               alt=""
               width={TILE_SIZE}
               height={TILE_SIZE}
@@ -654,6 +685,29 @@ export function IncidentMapSurface({
         })}
 
         <div className="absolute inset-0 bg-[linear-gradient(rgba(153,201,255,0.08)_1px,transparent_1px),linear-gradient(90deg,rgba(153,201,255,0.06)_1px,transparent_1px)] bg-[size:128px_128px] mix-blend-screen opacity-20" />
+
+        {showHeatmap
+          ? heatmapPoints.map((point, index) => {
+              const left = (longitudeToTile(point.longitude, zoom) - startTileX) * TILE_SIZE;
+              const top = (latitudeToTile(point.latitude, zoom) - startTileY) * TILE_SIZE;
+              const intensity = Math.max(1, Math.min(10, point.intensity));
+              const radius = 38 + intensity * 12;
+              return (
+                <div
+                  key={`heat-${index}-${point.latitude}-${point.longitude}`}
+                  className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded-full"
+                  style={{
+                    left: `${left}px`,
+                    top: `${top}px`,
+                    width: `${radius * 2}px`,
+                    height: `${radius * 2}px`,
+                    background:
+                      "radial-gradient(circle, rgba(255,70,56,0.58) 0%, rgba(254,203,0,0.34) 45%, rgba(254,203,0,0) 75%)",
+                  }}
+                />
+              );
+            })
+          : null}
 
         {markers.map((marker) => {
           const selected = marker.id === selectedIncidentId;
@@ -715,12 +769,38 @@ export function IncidentMapSurface({
         ) : null}
       </div>
 
-      <div className="pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between p-4">
+      <div className="pointer-events-none absolute inset-x-0 top-0 flex flex-wrap items-start justify-between gap-2 p-4">
         <div className="rounded-full border border-white/60 bg-[rgba(255,255,255,0.92)] px-3 py-1 text-[11px] uppercase tracking-[0.2em] text-[#27425d] shadow-sm backdrop-blur">
           {cityLabel ?? "Bản đồ thành phố"}
         </div>
-        <div className="rounded-full border border-white/60 bg-[rgba(255,255,255,0.92)] px-3 py-1 text-[11px] uppercase tracking-[0.2em] text-[#27425d] shadow-sm backdrop-blur">
-          Kéo để di chuyển | Zoom {zoom}
+        <div className="pointer-events-auto flex items-center gap-2">
+          {onTileStyleChange ? (
+            <div className="flex overflow-hidden rounded-full border border-white/60 bg-[rgba(255,255,255,0.94)] text-[11px] font-semibold text-[#17324c] shadow-sm backdrop-blur">
+              {(
+                [
+                  ["osm", "OSM chuẩn"],
+                  ["light", "Sáng"],
+                  ["satellite", "Vệ tinh"],
+                ] as const
+              ).map(([styleKey, label]) => (
+                <button
+                  key={styleKey}
+                  type="button"
+                  onClick={() => onTileStyleChange(styleKey)}
+                  className={
+                    tileStyle === styleKey
+                      ? "bg-[#17324c] px-2.5 py-1 text-white"
+                      : "px-2.5 py-1 transition hover:bg-white"
+                  }
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          ) : null}
+          <div className="hidden rounded-full border border-white/60 bg-[rgba(255,255,255,0.92)] px-3 py-1 text-[11px] uppercase tracking-[0.2em] text-[#27425d] shadow-sm backdrop-blur sm:block">
+            Kéo để di chuyển | Thu phóng {zoom}
+          </div>
         </div>
       </div>
 

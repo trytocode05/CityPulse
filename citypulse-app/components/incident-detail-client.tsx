@@ -1,24 +1,37 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { ChangeEvent, FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { AiBoundingBoxImage } from "@/components/ai-bounding-box-image";
 import { StatusPill } from "@/components/status-pill";
 import { StudentShell } from "@/components/student-shell";
 import {
   createIncidentComment,
+  deleteIncident,
   getIncident,
   getIncidentComments,
   getIncidentHistory,
   getMediaUrl,
   readAuthSession,
   setCommentReaction,
-  subscribeIncidentEvents,
+  subscribeIncidentStream,
+  updateIncident,
+  verifyResolution,
   voteForIncident,
   type Comment,
   type CommentReactionType,
   type Incident,
+  type Severity,
   type StatusHistoryEntry,
   type UiIncidentStatus,
 } from "@/lib/api";
+import {
+  categoryLabels,
+  formatCategoryLabel,
+  severityLabels,
+  slaStatusLabels,
+  statusLabels,
+} from "@/lib/site-data";
 
 type IncidentDetailClientProps = {
   incidentId: string;
@@ -27,21 +40,6 @@ type IncidentDetailClientProps = {
 type CommentNode = Comment & {
   replies: CommentNode[];
 };
-
-const statusLabels: Record<UiIncidentStatus, string> = {
-  reported: "Mới báo cáo",
-  confirmed: "Đã xác nhận",
-  in_progress: "Đang xử lý",
-  resolved: "Đã xử lý",
-  rejected: "Từ chối",
-};
-
-const severityLabels = {
-  LOW: "Thấp",
-  MEDIUM: "Trung bình",
-  HIGH: "Cao",
-  CRITICAL: "Khẩn cấp",
-} as const;
 
 const commentReactionOptions: Array<{
   type: CommentReactionType;
@@ -52,7 +50,7 @@ const commentReactionOptions: Array<{
   { type: "LOVE", icon: "❤️", label: "Yêu thích" },
   { type: "CARE", icon: "🤝", label: "Đồng cảm" },
   { type: "HAHA", icon: "😄", label: "Haha" },
-  { type: "WOW", icon: "😮", label: "Wow" },
+  { type: "WOW", icon: "😮", label: "Ngạc nhiên" },
   { type: "SAD", icon: "😢", label: "Buồn" },
   { type: "ANGRY", icon: "😡", label: "Bức xúc" },
 ];
@@ -75,6 +73,22 @@ function getInitials(name: string): string {
 
 function formatCount(count: number, noun: string): string {
   return `${count} ${noun}`;
+}
+
+function formatSlaCountdown(slaDueAt?: string | null, status?: UiIncidentStatus): string | null {
+  if (!slaDueAt || status === "resolved" || status === "rejected") {
+    return null;
+  }
+  const diffMs = new Date(slaDueAt).getTime() - Date.now();
+  if (Number.isNaN(diffMs)) {
+    return null;
+  }
+  const absHours = Math.floor(Math.abs(diffMs) / 3_600_000);
+  const absMinutes = Math.floor((Math.abs(diffMs) % 3_600_000) / 60_000);
+  if (diffMs < 0) {
+    return `Đã quá hạn ${absHours} giờ ${absMinutes} phút`;
+  }
+  return `Còn ${absHours} giờ ${absMinutes} phút`;
 }
 
 function buildCommentTree(comments: Comment[]): CommentNode[] {
@@ -109,6 +123,7 @@ function buildCommentTree(comments: Comment[]): CommentNode[] {
 }
 
 export function IncidentDetailClient({ incidentId }: IncidentDetailClientProps) {
+  const router = useRouter();
   const [incident, setIncident] = useState<Incident | null>(null);
   const [comments, setComments] = useState<Comment[]>([]);
   const [history, setHistory] = useState<StatusHistoryEntry[]>([]);
@@ -121,8 +136,22 @@ export function IncidentDetailClient({ incidentId }: IncidentDetailClientProps) 
   const [voting, setVoting] = useState(false);
   const [reactingCommentId, setReactingCommentId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const imageInputRef = useRef<HTMLInputElement | null>(null);
+  const [feedback, setFeedback] = useState<string | null>(null);
+  const [copiedSummary, setCopiedSummary] = useState(false);
+  const [verifyNote, setVerifyNote] = useState("");
+  const [verifying, setVerifying] = useState(false);
 
+  const [editOpen, setEditOpen] = useState(false);
+  const [editTitle, setEditTitle] = useState("");
+  const [editDescription, setEditDescription] = useState("");
+  const [editCategory, setEditCategory] = useState("pothole");
+  const [editSeverity, setEditSeverity] = useState<Severity>("MEDIUM");
+  const [editDistrict, setEditDistrict] = useState("");
+  const [editAddress, setEditAddress] = useState("");
+  const [savingEdit, setSavingEdit] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+
+  const imageInputRef = useRef<HTMLInputElement | null>(null);
   const commentTree = useMemo(() => buildCommentTree(comments), [comments]);
   const session = readAuthSession();
 
@@ -157,34 +186,71 @@ export function IncidentDetailClient({ incidentId }: IncidentDetailClientProps) 
 
     void syncIncidentDetail();
 
-    const stream = subscribeIncidentEvents((changedIncident) => {
-      if (!active || changedIncident.id !== incidentId) {
-        return;
-      }
-
-      setIncident(changedIncident);
+    const refreshDetails = () => {
       void Promise.all([getIncidentComments(incidentId, session?.token), getIncidentHistory(incidentId)])
         .then(([commentResponse, historyResponse]) => {
-          if (!active) {
-            return;
-          }
+          if (!active) return;
           setComments(commentResponse);
           setHistory(historyResponse);
-          setError(null);
         })
-        .catch((streamError) => {
-          if (!active) {
-            return;
-          }
-          setError(streamError instanceof Error ? streamError.message : "Không thể đồng bộ dữ liệu sự cố.");
-        });
+        .catch(() => {});
+    };
+
+    const stream = subscribeIncidentStream({
+      onIncidentChanged: (changedIncident) => {
+        if (!active || changedIncident.id !== incidentId) return;
+        setIncident(changedIncident);
+        refreshDetails();
+      },
+      onIncidentDeleted: (deletedId) => {
+        if (!active || deletedId !== incidentId) return;
+        router.replace("/my-reports");
+      },
+      onCommentCreated: (payload) => {
+        if (!active || payload.incidentId !== incidentId) return;
+        refreshDetails();
+      },
+      onVoteUpdated: (payload) => {
+        if (!active || payload.incidentId !== incidentId) return;
+        setIncident((current) =>
+          current
+            ? {
+                ...current,
+                votes: payload.votes,
+                status: payload.status ? (payload.status.toLowerCase() as UiIncidentStatus) : current.status,
+              }
+            : current,
+        );
+      },
     });
 
     return () => {
       active = false;
       stream.close();
     };
-  }, [incidentId, session?.token]);
+  }, [incidentId, router, session?.token]);
+
+  const beforeImages = useMemo(
+    () => (incident?.images ?? []).filter((img) => img.imageRole !== "AFTER_PROOF"),
+    [incident?.images],
+  );
+  const afterImages = useMemo(
+    () => (incident?.images ?? []).filter((img) => img.imageRole === "AFTER_PROOF"),
+    [incident?.images],
+  );
+
+  const canModifyIncident = Boolean(
+    incident &&
+      session &&
+      ((incident.reporterId === session.userId && incident.status === "reported") || session.role === "ADMIN"),
+  );
+
+  const canVerifyResolution = Boolean(
+    incident &&
+      session &&
+      incident.status === "resolved" &&
+      (incident.reporterId === session.userId || session.role === "ADMIN"),
+  );
 
   async function handleVote(): Promise<void> {
     const token = session?.token;
@@ -222,7 +288,7 @@ export function IncidentDetailClient({ incidentId }: IncidentDetailClientProps) 
     }
 
     if (!commentBody.trim() && !commentIcon && commentImages.length === 0) {
-      setError("Bình luận cần có nội dung, icon hoặc ảnh đính kèm.");
+      setError("Bình luận cần có nội dung, biểu tượng hoặc ảnh đính kèm.");
       return;
     }
 
@@ -287,6 +353,120 @@ export function IncidentDetailClient({ incidentId }: IncidentDetailClientProps) 
       setError(reactionError instanceof Error ? reactionError.message : "Không thể cập nhật cảm xúc.");
     } finally {
       setReactingCommentId(null);
+    }
+  }
+
+  async function handleVerifyResolution(confirmed: boolean): Promise<void> {
+    if (!session?.token || !incident) {
+      return;
+    }
+    try {
+      setVerifying(true);
+      setError(null);
+      const updated = await verifyResolution(
+        incident.id,
+        { confirmed, note: verifyNote.trim() || undefined },
+        session.token,
+      );
+      setIncident(updated);
+      setHistory(await getIncidentHistory(incident.id));
+      setVerifyNote("");
+      setFeedback(
+        confirmed
+          ? "Cảm ơn bạn đã xác nhận sự cố đã được khắc phục hoàn chỉnh!"
+          : "Đã mở lại yêu cầu xử lý để đơn vị tiếp tục khắc phục.",
+      );
+    } catch (verifyError) {
+      setError(verifyError instanceof Error ? verifyError.message : "Không thể gửi kết quả kiểm chứng.");
+    } finally {
+      setVerifying(false);
+    }
+  }
+
+  async function handleCopyAccountabilitySummary(): Promise<void> {
+    if (!incident) {
+      return;
+    }
+    const shareUrl = typeof window !== "undefined" ? window.location.href : "";
+    const summary = [
+      `[CityPulse] Theo dõi xử lý sự cố: ${incident.title}`,
+      `- Phân loại: ${formatCategoryLabel(incident.category)} (${severityLabels[incident.severity]})`,
+      `- Trạng thái: ${statusLabels[incident.status]}`,
+      `- Khu vực: ${incident.address}, ${incident.district}`,
+      `- Lượt xác nhận cộng đồng: ${incident.votes} | Bình luận: ${incident.comments}`,
+      incident.slaStatus ? `- Tiến độ SLA: ${slaStatusLabels[incident.slaStatus]}` : null,
+      incident.citizenVerified === true
+        ? "- Nghiệm thu công dân: Đã xác nhận khắc phục đạt"
+        : incident.citizenVerified === false
+          ? "- Nghiệm thu công dân: Chưa đạt, đã yêu cầu mở lại"
+          : null,
+      shareUrl ? `- Liên kết: ${shareUrl}` : null,
+    ]
+      .filter(Boolean)
+      .join("\n");
+
+    try {
+      await navigator.clipboard.writeText(summary);
+      setCopiedSummary(true);
+      window.setTimeout(() => setCopiedSummary(false), 2500);
+    } catch {
+      setError("Trình duyệt không cho phép sao chép tự động.");
+    }
+  }
+
+  function openEditModal(): void {
+    if (!incident) return;
+    setEditTitle(incident.title);
+    setEditDescription(incident.description);
+    setEditCategory(incident.category);
+    setEditSeverity(incident.severity);
+    setEditDistrict(incident.district);
+    setEditAddress(incident.address);
+    setEditOpen(true);
+  }
+
+  async function handleSaveEdit(event: FormEvent<HTMLFormElement>): Promise<void> {
+    event.preventDefault();
+    if (!incident || !session?.token) return;
+    try {
+      setSavingEdit(true);
+      const updated = await updateIncident(
+        incident.id,
+        {
+          title: editTitle.trim(),
+          description: editDescription.trim(),
+          category: editCategory,
+          severity: editSeverity,
+          district: editDistrict.trim(),
+          address: editAddress.trim(),
+          latitude: incident.latitude,
+          longitude: incident.longitude,
+        },
+        session.token,
+      );
+      setIncident(updated);
+      setEditOpen(false);
+      setFeedback("Đã cập nhật nội dung báo cáo.");
+      setError(null);
+    } catch (editError) {
+      setError(editError instanceof Error ? editError.message : "Không thể cập nhật báo cáo.");
+    } finally {
+      setSavingEdit(false);
+    }
+  }
+
+  async function handleDeleteIncident(): Promise<void> {
+    if (!incident || !session?.token) return;
+    if (!window.confirm("Bạn có chắc muốn xóa báo cáo sự cố này? Thao tác không thể hoàn tác.")) {
+      return;
+    }
+    try {
+      setDeleting(true);
+      await deleteIncident(incident.id, session.token);
+      router.replace("/my-reports");
+    } catch (delError) {
+      setError(delError instanceof Error ? delError.message : "Không thể xóa báo cáo.");
+      setDeleting(false);
     }
   }
 
@@ -392,15 +572,22 @@ export function IncidentDetailClient({ incidentId }: IncidentDetailClientProps) 
     );
   }
 
+  const slaCountdown = formatSlaCountdown(incident?.slaDueAt, incident?.status);
+
   return (
     <StudentShell
       activeHref="/my-reports"
       title="Chi tiết sự cố"
-      subtitle="Theo dõi một sự cố như đang xem bài đăng: có nội dung, hình ảnh, lượt xác nhận, bình luận và cập nhật xử lý theo thời gian thực."
+      subtitle="Theo dõi đầy đủ hình ảnh hiện trường, nhận diện AI, tiến độ SLA, nghiệm thu sau sửa chữa và thảo luận cộng đồng."
     >
       {error ? (
         <section className="rounded-2xl border border-[rgba(255,113,98,0.35)] bg-[rgba(255,113,98,0.12)] px-4 py-3 text-sm text-foreground">
           {error}
+        </section>
+      ) : null}
+      {feedback ? (
+        <section className="rounded-2xl border border-[rgba(16,185,129,0.35)] bg-[rgba(16,185,129,0.12)] px-4 py-3 text-sm text-foreground">
+          {feedback}
         </section>
       ) : null}
 
@@ -428,9 +615,60 @@ export function IncidentDetailClient({ incidentId }: IncidentDetailClientProps) 
                   <StatusPill tone={incident.status}>{statusLabels[incident.status]}</StatusPill>
                 </div>
 
-                <div className="mt-3 flex flex-wrap gap-2 text-xs font-bold uppercase tracking-[0.16em] text-text-secondary">
-                  <span className="rounded-full bg-surface-high px-3 py-1">{incident.category}</span>
-                  <span className="rounded-full bg-surface-high px-3 py-1">{severityLabels[incident.severity]}</span>
+                <div className="mt-3 flex flex-wrap items-center gap-2 text-xs font-bold uppercase tracking-[0.16em] text-text-secondary">
+                  <span className="rounded-full bg-surface-high px-3 py-1">
+                    {formatCategoryLabel(incident.category)}
+                  </span>
+                  <span className="rounded-full bg-surface-high px-3 py-1">
+                    {severityLabels[incident.severity]}
+                  </span>
+                  {incident.slaStatus ? (
+                    <span
+                      className={`rounded-full px-3 py-1 ${
+                        incident.slaStatus === "BREACHED"
+                          ? "bg-[rgba(255,113,98,0.18)] text-tertiary"
+                          : incident.slaStatus === "AT_RISK"
+                            ? "bg-[rgba(254,203,0,0.16)] text-secondary"
+                            : "bg-[rgba(16,185,129,0.16)] text-success"
+                      }`}
+                    >
+                      {slaStatusLabels[incident.slaStatus] ?? incident.slaStatus}
+                    </span>
+                  ) : null}
+                  {typeof incident.reopenCount === "number" && incident.reopenCount > 0 ? (
+                    <span className="rounded-full bg-[rgba(254,203,0,0.15)] px-3 py-1 text-secondary">
+                      Mở lại {incident.reopenCount} lần
+                    </span>
+                  ) : null}
+                </div>
+
+                <div className="mt-4 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyAccountabilitySummary()}
+                    className="rounded-xl border border-outline-variant/40 bg-surface-high px-3 py-1.5 text-xs font-semibold text-foreground transition hover:border-primary/60"
+                  >
+                    {copiedSummary ? "Đã sao chép tóm tắt minh bạch ✓" : "Sao chép tóm tắt chia sẻ"}
+                  </button>
+                  {canModifyIncident ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={openEditModal}
+                        className="rounded-xl border border-primary/40 bg-primary/10 px-3 py-1.5 text-xs font-semibold text-primary transition hover:bg-primary/20"
+                      >
+                        Chỉnh sửa báo cáo
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteIncident()}
+                        disabled={deleting}
+                        className="rounded-xl border border-tertiary/40 bg-[rgba(255,113,98,0.12)] px-3 py-1.5 text-xs font-semibold text-tertiary transition hover:bg-[rgba(255,113,98,0.2)] disabled:opacity-60"
+                      >
+                        {deleting ? "Đang xóa..." : "Xóa báo cáo"}
+                      </button>
+                    </>
+                  ) : null}
                 </div>
               </div>
             </div>
@@ -442,20 +680,136 @@ export function IncidentDetailClient({ incidentId }: IncidentDetailClientProps) 
                 <span className="rounded-full bg-black/20 px-3 py-1">
                   Tọa độ: {incident.latitude}, {incident.longitude}
                 </span>
+                {incident.assignedToName ? (
+                  <span className="rounded-full bg-black/20 px-3 py-1">
+                    Phụ trách: {incident.assignedToName}
+                  </span>
+                ) : null}
               </div>
             </div>
 
-            {incident.images.length > 0 ? (
-              <div className="mt-5 grid gap-3 sm:grid-cols-2">
-                {incident.images.map((image) => (
-                  <div
-                    key={image.id}
-                    className="min-h-72 rounded-[1.75rem] border border-outline-variant/30 bg-cover bg-center shadow-[0_18px_50px_rgba(0,0,0,0.24)]"
-                    style={{ backgroundImage: `url(${getMediaUrl(image.imageUrl)})` }}
-                    aria-label={image.originalFilename ?? "Hình ảnh sự cố"}
-                  />
-                ))}
-              </div>
+            {/* Trước & Sau khi xử lý */}
+            {(beforeImages.length > 0 || afterImages.length > 0) ? (
+              <section className="mt-5 space-y-4">
+                {afterImages.length > 0 && beforeImages.length > 0 ? (
+                  <div className="rounded-[1.75rem] border border-success/30 bg-[rgba(16,185,129,0.06)] p-4">
+                    <h3 className="text-sm font-bold uppercase tracking-[0.16em] text-success">
+                      Đối chiếu Trước & Sau khi khắc phục
+                    </h3>
+                    <div className="mt-3 grid gap-4 sm:grid-cols-2">
+                      <AiBoundingBoxImage
+                        src={getMediaUrl(beforeImages[0].imageUrl)}
+                        alt={beforeImages[0].originalFilename ?? "Ảnh hiện trường ban đầu"}
+                        aiDetectionsJson={beforeImages[0].aiDetectionsJson}
+                        imageWidth={beforeImages[0].imageWidth}
+                        imageHeight={beforeImages[0].imageHeight}
+                        modelVersion={beforeImages[0].aiModelVersion}
+                        latencyMs={beforeImages[0].aiLatencyMs}
+                        badgeLabel="Trước xử lý"
+                      />
+                      <AiBoundingBoxImage
+                        src={getMediaUrl(afterImages[0].imageUrl)}
+                        alt={afterImages[0].originalFilename ?? "Ảnh minh chứng sau khắc phục"}
+                        badgeLabel="Sau khắc phục"
+                      />
+                    </div>
+                  </div>
+                ) : null}
+
+                <div className="grid gap-3 sm:grid-cols-2">
+                  {beforeImages.map((image) => (
+                    <AiBoundingBoxImage
+                      key={image.id}
+                      src={getMediaUrl(image.imageUrl)}
+                      alt={image.originalFilename ?? "Hình ảnh hiện trường"}
+                      aiDetectionsJson={image.aiDetectionsJson}
+                      imageWidth={image.imageWidth}
+                      imageHeight={image.imageHeight}
+                      modelVersion={image.aiModelVersion}
+                      latencyMs={image.aiLatencyMs}
+                      badgeLabel="Ảnh hiện trường"
+                    />
+                  ))}
+                  {afterImages.map((image) => (
+                    <AiBoundingBoxImage
+                      key={image.id}
+                      src={getMediaUrl(image.imageUrl)}
+                      alt={image.originalFilename ?? "Minh chứng sau khắc phục"}
+                      badgeLabel="Minh chứng đã xử lý"
+                    />
+                  ))}
+                </div>
+              </section>
+            ) : null}
+
+            {/* Nghiệm thu của người dân */}
+            {incident.status === "resolved" ? (
+              <section className="mt-5 rounded-[1.75rem] border border-primary/25 bg-[rgba(133,173,255,0.08)] p-5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="headline text-lg font-bold text-foreground">Nghiệm thu kết quả khắc phục</h3>
+                  {incident.citizenVerified === true ? (
+                    <span className="rounded-full bg-success/20 px-3 py-1 text-xs font-bold text-success">
+                      Người dân đã xác nhận đạt
+                    </span>
+                  ) : incident.citizenVerified === false ? (
+                    <span className="rounded-full bg-tertiary/20 px-3 py-1 text-xs font-bold text-tertiary">
+                      Đã yêu cầu xử lý lại
+                    </span>
+                  ) : (
+                    <span className="rounded-full bg-secondary/20 px-3 py-1 text-xs font-bold text-secondary">
+                      Chờ người dân xác nhận
+                    </span>
+                  )}
+                </div>
+
+                {incident.resolutionNote ? (
+                  <p className="mt-2 text-sm text-text-secondary">
+                    Ghi chú từ đơn vị xử lý: <span className="text-foreground">{incident.resolutionNote}</span>
+                  </p>
+                ) : null}
+                {incident.citizenVerificationNote ? (
+                  <p className="mt-2 text-sm text-text-secondary">
+                    Phản hồi nghiệm thu:{" "}
+                    <span className="text-foreground">{incident.citizenVerificationNote}</span>
+                  </p>
+                ) : null}
+
+                {canVerifyResolution && incident.citizenVerified !== true ? (
+                  <div className="mt-4 space-y-3 border-t border-outline-variant/25 pt-4">
+                    <textarea
+                      rows={2}
+                      className="w-full rounded-xl border border-outline-variant/35 bg-surface-high px-3 py-2 text-sm"
+                      placeholder="Nhập nhận xét sau khi kiểm tra thực tế (không bắt buộc)..."
+                      value={verifyNote}
+                      onChange={(event) => setVerifyNote(event.target.value)}
+                    />
+                    <div className="flex flex-wrap gap-3">
+                      <button
+                        type="button"
+                        disabled={verifying}
+                        onClick={() => void handleVerifyResolution(true)}
+                        className="rounded-xl bg-success px-4 py-2 text-sm font-semibold text-[#032116] transition hover:brightness-110 disabled:opacity-60"
+                      >
+                        {verifying ? "Đang gửi..." : "Xác nhận đã khắc phục"}
+                      </button>
+                      {(incident.reopenCount ?? 0) < 3 ? (
+                        <button
+                          type="button"
+                          disabled={verifying}
+                          onClick={() => void handleVerifyResolution(false)}
+                          className="rounded-xl border border-tertiary/50 bg-[rgba(255,113,98,0.14)] px-4 py-2 text-sm font-semibold text-tertiary transition hover:bg-[rgba(255,113,98,0.22)] disabled:opacity-60"
+                        >
+                          Chưa đạt, mở lại
+                        </button>
+                      ) : (
+                        <span className="text-xs text-text-secondary">
+                          Đã chạm giới hạn mở lại tự động (3 lần). Vui lòng liên hệ quản trị viên để rà soát.
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                ) : null}
+              </section>
             ) : null}
 
             <div className="mt-6 rounded-[1.75rem] border border-outline-variant/25 bg-[rgba(255,255,255,0.02)] p-4">
@@ -493,7 +847,7 @@ export function IncidentDetailClient({ incidentId }: IncidentDetailClientProps) 
                 <div className="min-w-0 flex-1">
                   <p className="text-sm font-semibold text-foreground">Thảo luận cộng đồng</p>
                   <p className="text-xs text-text-secondary">
-                    Gửi text, icon hoặc nhiều ảnh như một luồng bình luận mạng xã hội thu nhỏ.
+                    Gửi nội dung, biểu tượng hoặc nhiều ảnh thực tế tại hiện trường.
                   </p>
                 </div>
               </div>
@@ -509,7 +863,7 @@ export function IncidentDetailClient({ incidentId }: IncidentDetailClientProps) 
                       onClick={() => setReplyTarget(null)}
                       className="rounded-full border border-primary/25 px-3 py-1 text-xs font-semibold text-primary"
                     >
-                      Hủy reply
+                      Hủy trả lời
                     </button>
                   </div>
                 ) : null}
@@ -517,7 +871,7 @@ export function IncidentDetailClient({ incidentId }: IncidentDetailClientProps) 
                 <textarea
                   rows={3}
                   className="w-full rounded-[1.5rem] border border-outline-variant/35 bg-surface-high px-4 py-3 text-sm leading-6 outline-none transition-colors focus:border-primary/60"
-                  placeholder="Viết bình luận, cập nhật tình hình, xác nhận, hoặc chỉ cần gửi icon/ảnh minh họa..."
+                  placeholder="Viết bình luận, cập nhật tình hình, xác nhận, hoặc đính kèm ảnh minh họa..."
                   value={commentBody}
                   onChange={(event) => setCommentBody(event.target.value)}
                 />
@@ -571,7 +925,7 @@ export function IncidentDetailClient({ incidentId }: IncidentDetailClientProps) 
 
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <p className="text-xs text-text-secondary">
-                    Vote, bình luận, reply và cảm xúc đều đang đồng bộ realtime.
+                    Lượt xác nhận, bình luận, trả lời và cảm xúc đều đang đồng bộ theo thời gian thực.
                   </p>
                   <button
                     type="submit"
@@ -606,8 +960,8 @@ export function IncidentDetailClient({ incidentId }: IncidentDetailClientProps) 
             <article className="panel rounded-[2rem] p-5">
               <div className="flex items-center justify-between gap-3">
                 <h3 className="headline text-xl font-bold">Tổng quan</h3>
-                <span className="rounded-full bg-surface-high px-3 py-1 text-xs font-bold uppercase tracking-[0.16em] text-text-secondary">
-                  Live
+                <span className="rounded-full bg-surface-high px-3 py-1 text-xs font-bold uppercase tracking-[0.16em] text-primary">
+                  Trực tiếp
                 </span>
               </div>
 
@@ -622,6 +976,20 @@ export function IncidentDetailClient({ incidentId }: IncidentDetailClientProps) 
                   <p className="mt-2 text-2xl font-extrabold text-foreground">{incident.comments}</p>
                   <p className="mt-1 text-sm text-text-secondary">Trao đổi và cập nhật mới nhất</p>
                 </div>
+                {incident.slaDueAt ? (
+                  <div className="rounded-[1.4rem] bg-[rgba(254,203,0,0.12)] p-4">
+                    <p className="text-xs uppercase tracking-[0.16em] text-secondary">Cam kết xử lý (SLA)</p>
+                    <p className="mt-2 text-base font-bold text-foreground">
+                      {incident.slaStatus ? slaStatusLabels[incident.slaStatus] : "Đang theo dõi"}
+                    </p>
+                    <p className="mt-1 text-xs text-text-secondary">
+                      Hạn chót: {new Date(incident.slaDueAt).toLocaleString("vi-VN")}
+                    </p>
+                    {slaCountdown ? (
+                      <p className="mt-1 text-xs font-semibold text-secondary">{slaCountdown}</p>
+                    ) : null}
+                  </div>
+                ) : null}
               </div>
             </article>
 
@@ -650,6 +1018,97 @@ export function IncidentDetailClient({ incidentId }: IncidentDetailClientProps) 
           </aside>
         </section>
       )}
+
+      {editOpen ? (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-black/75 p-4 backdrop-blur-sm">
+          <div className="panel w-full max-w-lg rounded-3xl p-6">
+            <h3 className="headline text-xl font-bold">Chỉnh sửa báo cáo</h3>
+            <form className="mt-4 space-y-3" onSubmit={handleSaveEdit}>
+              <div>
+                <label className="text-xs text-text-secondary">Tiêu đề</label>
+                <input
+                  className="mt-1 w-full rounded-xl border border-outline-variant/40 bg-surface-high px-3 py-2 text-sm"
+                  value={editTitle}
+                  onChange={(event) => setEditTitle(event.target.value)}
+                />
+              </div>
+              <div>
+                <label className="text-xs text-text-secondary">Mô tả chi tiết</label>
+                <textarea
+                  rows={3}
+                  className="mt-1 w-full rounded-xl border border-outline-variant/40 bg-surface-high px-3 py-2 text-sm"
+                  value={editDescription}
+                  onChange={(event) => setEditDescription(event.target.value)}
+                />
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="text-xs text-text-secondary">Loại sự cố</label>
+                  <select
+                    className="mt-1 w-full rounded-xl border border-outline-variant/40 bg-surface-high px-3 py-2 text-sm"
+                    value={editCategory}
+                    onChange={(event) => setEditCategory(event.target.value)}
+                  >
+                    {Object.entries(categoryLabels).map(([key, label]) => (
+                      <option key={key} value={key}>
+                        {label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="text-xs text-text-secondary">Mức độ</label>
+                  <select
+                    className="mt-1 w-full rounded-xl border border-outline-variant/40 bg-surface-high px-3 py-2 text-sm"
+                    value={editSeverity}
+                    onChange={(event) => setEditSeverity(event.target.value as Severity)}
+                  >
+                    {(Object.keys(severityLabels) as Severity[]).map((level) => (
+                      <option key={level} value={level}>
+                        {severityLabels[level]}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="text-xs text-text-secondary">Khu vực</label>
+                  <input
+                    className="mt-1 w-full rounded-xl border border-outline-variant/40 bg-surface-high px-3 py-2 text-sm"
+                    value={editDistrict}
+                    onChange={(event) => setEditDistrict(event.target.value)}
+                  />
+                </div>
+                <div>
+                  <label className="text-xs text-text-secondary">Địa chỉ</label>
+                  <input
+                    className="mt-1 w-full rounded-xl border border-outline-variant/40 bg-surface-high px-3 py-2 text-sm"
+                    value={editAddress}
+                    onChange={(event) => setEditAddress(event.target.value)}
+                  />
+                </div>
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setEditOpen(false)}
+                  className="rounded-xl border border-outline-variant/40 px-4 py-2 text-sm text-text-secondary"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingEdit}
+                  className="rounded-xl bg-primary px-4 py-2 text-sm font-semibold text-[#04152d] disabled:opacity-60"
+                >
+                  {savingEdit ? "Đang lưu..." : "Lưu thay đổi"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      ) : null}
     </StudentShell>
   );
 }

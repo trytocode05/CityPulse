@@ -5,56 +5,76 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   getNotifications,
   getNotificationSummary,
+  markAllNotificationsRead,
   markNotificationRead,
   readAuthSession,
-  subscribeIncidentEvents,
+  subscribeIncidentStream,
   type NotificationItem,
 } from "@/lib/api";
 
 type NotificationState = {
   open: boolean;
   loading: boolean;
+  markingAll: boolean;
   unreadCount: number;
   items: NotificationItem[];
   error: string | null;
+  signedIn: boolean;
 };
 
 export function NotificationCenter() {
   const [state, setState] = useState<NotificationState>({
     open: false,
     loading: false,
+    markingAll: false,
     unreadCount: 0,
     items: [],
     error: null,
+    signedIn: false,
   });
   const pendingRefreshTimeoutRef = useRef<number | null>(null);
 
-  const loadNotifications = useCallback(async (open = false): Promise<void> => {
+  const loadNotifications = useCallback(async (open?: boolean): Promise<void> => {
     const session = readAuthSession();
     if (!session?.token) {
+      setState((current) => ({
+        ...current,
+        signedIn: false,
+        unreadCount: 0,
+        items: [],
+        open: open ?? current.open,
+      }));
       return;
     }
 
     try {
-      setState((current) => ({ ...current, loading: true, error: null, open }));
+      setState((current) => ({
+        ...current,
+        signedIn: true,
+        loading: true,
+        error: null,
+        open: open ?? current.open,
+      }));
       const [summary, items] = await Promise.all([
         getNotificationSummary(session.token),
-        getNotifications(session.token, 12),
+        getNotifications(session.token, 15),
       ]);
       setState((current) => ({
         ...current,
+        signedIn: true,
         loading: false,
         unreadCount: summary.unreadCount,
         items,
         error: null,
-        open,
+        open: open ?? current.open,
       }));
     } catch (error) {
       setState((current) => ({
         ...current,
+        signedIn: true,
         loading: false,
         error: error instanceof Error ? error.message : "Không thể tải thông báo.",
-        open,
+        open: open ?? current.open,
       }));
     }
   }, []);
@@ -63,18 +83,24 @@ export function NotificationCenter() {
     void loadNotifications(false);
 
     const timer = window.setInterval(() => {
-      void loadNotifications(false);
+      void loadNotifications();
     }, 30_000);
 
-    const stream = subscribeIncidentEvents(() => {
+    const scheduleRefresh = () => {
       if (pendingRefreshTimeoutRef.current !== null) {
         window.clearTimeout(pendingRefreshTimeoutRef.current);
       }
 
       pendingRefreshTimeoutRef.current = window.setTimeout(() => {
-        void loadNotifications(state.open);
+        void loadNotifications();
         pendingRefreshTimeoutRef.current = null;
-      }, 800);
+      }, 600);
+    };
+
+    const stream = subscribeIncidentStream({
+      onIncidentChanged: scheduleRefresh,
+      onNotificationCreated: scheduleRefresh,
+      onSlaAlert: scheduleRefresh,
     });
 
     return () => {
@@ -84,7 +110,7 @@ export function NotificationCenter() {
         window.clearTimeout(pendingRefreshTimeoutRef.current);
       }
     };
-  }, [loadNotifications, state.open]);
+  }, [loadNotifications]);
 
   async function handleRead(item: NotificationItem): Promise<void> {
     const token = readAuthSession()?.token;
@@ -100,8 +126,40 @@ export function NotificationCenter() {
         items: current.items.map((entry) => (entry.id === item.id ? updated : entry)),
       }));
     } catch {
-      // The next sync cycle will reconcile state.
+      // Sẽ đồng bộ lại ở chu kỳ tiếp theo
     }
+  }
+
+  async function handleMarkAllRead(): Promise<void> {
+    const token = readAuthSession()?.token;
+    if (!token || state.unreadCount === 0) {
+      return;
+    }
+
+    try {
+      setState((current) => ({ ...current, markingAll: true, error: null }));
+      const summary = await markAllNotificationsRead(token);
+      setState((current) => ({
+        ...current,
+        markingAll: false,
+        unreadCount: summary.unreadCount,
+        items: current.items.map((item) => ({
+          ...item,
+          read: true,
+          readAt: item.readAt ?? new Date().toISOString(),
+        })),
+      }));
+    } catch (error) {
+      setState((current) => ({
+        ...current,
+        markingAll: false,
+        error: error instanceof Error ? error.message : "Không thể đánh dấu tất cả đã đọc.",
+      }));
+    }
+  }
+
+  if (!state.signedIn) {
+    return null;
   }
 
   return (
@@ -124,13 +182,25 @@ export function NotificationCenter() {
       </button>
 
       {state.open ? (
-        <div className="absolute right-0 top-12 z-50 w-[min(360px,calc(100vw-2rem))] rounded-2xl border border-outline-variant/40 bg-surface-card p-3 shadow-2xl">
-          <div className="flex items-center justify-between gap-3 border-b border-outline-variant/25 pb-3">
+        <div className="absolute right-0 top-12 z-50 w-[min(370px,calc(100vw-2rem))] rounded-2xl border border-outline-variant/40 bg-surface-card p-3 shadow-2xl">
+          <div className="flex items-center justify-between gap-2 border-b border-outline-variant/25 pb-3">
             <div>
               <p className="text-sm font-bold">Thông báo</p>
               <p className="text-xs text-text-secondary">{state.unreadCount} chưa đọc</p>
             </div>
-            {state.loading ? <p className="text-xs text-text-secondary">Đang đồng bộ...</p> : null}
+            <div className="flex items-center gap-2">
+              {state.unreadCount > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => void handleMarkAllRead()}
+                  disabled={state.markingAll}
+                  className="rounded-lg border border-primary/40 bg-primary/10 px-2.5 py-1 text-xs font-semibold text-primary transition hover:bg-primary/20 disabled:opacity-60"
+                >
+                  {state.markingAll ? "Đang xử lý..." : "Đánh dấu tất cả đã đọc"}
+                </button>
+              ) : null}
+              {state.loading ? <p className="text-xs text-text-secondary">Đang đồng bộ...</p> : null}
+            </div>
           </div>
 
           {state.error ? (
@@ -165,7 +235,14 @@ export function NotificationCenter() {
               );
 
               return item.incidentId ? (
-                <Link key={item.id} href={`/incidents/${item.incidentId}`}>
+                <Link
+                  key={item.id}
+                  href={`/incidents/${item.incidentId}`}
+                  onClick={() => {
+                    void handleRead(item);
+                    setState((current) => ({ ...current, open: false }));
+                  }}
+                >
                   {content}
                 </Link>
               ) : (

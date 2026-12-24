@@ -1,18 +1,34 @@
 ﻿"use client";
 
-import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AiBoundingBoxImage } from "@/components/ai-bounding-box-image";
 import { StudentShell } from "@/components/student-shell";
 import {
+  checkDuplicates,
   createIncident,
   detectIncidentImage,
   readAuthToken,
   reverseGeocode,
   searchAddressSuggestions,
+  voteForIncident,
   type AddressSuggestion,
   type AiDetectionResponse,
   type CreateIncidentInput,
+  type Incident,
   type Severity,
 } from "@/lib/api";
+import { compressImageFile, dataUrlToFile, fileToDataUrl } from "@/lib/image-compress";
+import {
+  clearReportDraft,
+  enqueueOfflineReport,
+  readOfflineQueue,
+  readReportDraft,
+  removeOfflineReport,
+  writeReportDraft,
+  type OfflineQueuedReport,
+} from "@/lib/offline-reports";
+import { categoryLabels, formatCategoryLabel, severityLabels } from "@/lib/site-data";
 
 const MAX_REPORT_IMAGE_BYTES = 16 * 1024 * 1024;
 
@@ -28,23 +44,6 @@ const categories = [
 
 const severities: Severity[] = ["LOW", "MEDIUM", "HIGH", "CRITICAL"];
 
-const categoryLabels: Record<(typeof categories)[number], string> = {
-  pothole: "Ổ gà, mặt đường hỏng",
-  flood: "Ngập nước",
-  garbage: "Rác thải",
-  broken_infra: "Hạ tầng hư hỏng",
-  traffic: "Giao thông bất thường",
-  pollution: "Ô nhiễm",
-  other: "Khác",
-};
-
-const severityLabels: Record<Severity, string> = {
-  LOW: "Thấp",
-  MEDIUM: "Trung bình",
-  HIGH: "Cao",
-  CRITICAL: "Khẩn cấp",
-};
-
 type AddressSearchSuggestion = AddressSuggestion & {
   distanceKm: number | null;
   rank: number;
@@ -57,6 +56,10 @@ type ReportState = CreateIncidentInput & {
   locating: boolean;
   locationError: string | null;
   imageFile: File | null;
+  imagePreviewUrl: string | null;
+  imageSizeNote: string | null;
+  imageWidth: number | null;
+  imageHeight: number | null;
   aiDetection: AiDetectionResponse | null;
   aiError: string | null;
   aiLoading: boolean;
@@ -82,8 +85,6 @@ function canSearchAddressQuery(value: string): boolean {
   if (query.length >= 3) {
     return true;
   }
-
-  // Allow short house-number / alley patterns like "91" or "508/91".
   return /^\d[\d/.-]*$/.test(query) && query.length >= 2;
 }
 
@@ -148,19 +149,12 @@ function rankAddressSuggestion(
         });
 
   if (distanceKm !== null) {
-    if (distanceKm <= 2) {
-      rank += 110;
-    } else if (distanceKm <= 5) {
-      rank += 80;
-    } else if (distanceKm <= 15) {
-      rank += 48;
-    } else if (distanceKm <= 40) {
-      rank += 24;
-    } else if (distanceKm <= 80) {
-      rank += 10;
-    } else {
-      rank -= Math.min(30, Math.floor(distanceKm / 20));
-    }
+    if (distanceKm <= 2) rank += 110;
+    else if (distanceKm <= 5) rank += 80;
+    else if (distanceKm <= 15) rank += 48;
+    else if (distanceKm <= 40) rank += 24;
+    else if (distanceKm <= 80) rank += 10;
+    else rank -= Math.min(30, Math.floor(distanceKm / 20));
   }
 
   return {
@@ -176,19 +170,19 @@ function rankAddressSuggestion(
 }
 
 function formatDistance(distanceKm: number | null): string | null {
-  if (distanceKm === null) {
-    return null;
-  }
-
-  if (distanceKm < 1) {
-    return `Cách bạn ${Math.round(distanceKm * 1000)} m`;
-  }
-
+  if (distanceKm === null) return null;
+  if (distanceKm < 1) return `Cách bạn ${Math.round(distanceKm * 1000)} m`;
   return `Cách bạn ${distanceKm.toFixed(distanceKm < 10 ? 1 : 0)} km`;
 }
 
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
 function buildVietnameseAiSummary(detection: AiDetectionResponse): string {
-  return `AI gợi ý sự cố "${categoryLabels[detection.category as keyof typeof categoryLabels] ?? detection.category}", mức độ ${severityLabels[detection.severity]}, độ tin cậy ${Math.round(detection.confidence * 100)}%.`;
+  return `AI gợi ý sự cố "${formatCategoryLabel(detection.category)}", mức độ ${severityLabels[detection.severity]}, độ tin cậy ${Math.round(detection.confidence * 100)}%.`;
 }
 
 export default function ReportPage() {
@@ -207,6 +201,10 @@ export default function ReportPage() {
     locating: false,
     locationError: null,
     imageFile: null,
+    imagePreviewUrl: null,
+    imageSizeNote: null,
+    imageWidth: null,
+    imageHeight: null,
     aiDetection: null,
     aiError: null,
     aiLoading: false,
@@ -219,10 +217,96 @@ export default function ReportPage() {
   const addressSearchRequestRef = useRef(0);
   const [resolvedAddress, setResolvedAddress] = useState<string | null>(null);
 
+  const [duplicates, setDuplicates] = useState<Incident[]>([]);
+  const [duplicateLoading, setDuplicateLoading] = useState(false);
+  const [confirmingDuplicateId, setConfirmingDuplicateId] = useState<string | null>(null);
+  const [isOnline, setIsOnline] = useState(true);
+  const [offlineQueue, setOfflineQueue] = useState<OfflineQueuedReport[]>([]);
+  const [syncingQueue, setSyncingQueue] = useState(false);
+  const [draftRestored, setDraftRestored] = useState(false);
+
   const selectedCategoryLabel = useMemo(
-    () => categoryLabels[state.category as keyof typeof categoryLabels] ?? state.category,
+    () => formatCategoryLabel(state.category),
     [state.category],
   );
+
+  // Restore draft & offline queue on mount + monitor online/offline
+  useEffect(() => {
+    setIsOnline(typeof navigator !== "undefined" ? navigator.onLine : true);
+    setOfflineQueue(readOfflineQueue());
+
+    const draft = readReportDraft();
+    if (draft && (draft.title || draft.description || draft.address || draft.district)) {
+      setState((current) => ({
+        ...current,
+        title: draft.title,
+        description: draft.description,
+        category: draft.category || "pothole",
+        severity: draft.severity || "MEDIUM",
+        district: draft.district,
+        address: draft.address,
+        latitude: draft.latitude || 0,
+        longitude: draft.longitude || 0,
+      }));
+      setResolvedAddress(draft.resolvedAddress);
+      setDraftRestored(true);
+    }
+
+    const handleOnline = () => setIsOnline(true);
+    const handleOffline = () => setIsOnline(false);
+    window.addEventListener("online", handleOnline);
+    window.addEventListener("offline", handleOffline);
+
+    return () => {
+      window.removeEventListener("online", handleOnline);
+      window.removeEventListener("offline", handleOffline);
+    };
+  }, []);
+
+  // Auto-save draft
+  useEffect(() => {
+    const hasContent =
+      state.title.trim() || state.description.trim() || state.address.trim() || state.district.trim();
+    if (!hasContent) {
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      writeReportDraft({
+        title: state.title,
+        description: state.description,
+        category: state.category,
+        severity: state.severity,
+        district: state.district,
+        address: state.address,
+        latitude: state.latitude,
+        longitude: state.longitude,
+        resolvedAddress,
+        savedAt: new Date().toISOString(),
+      });
+    }, 450);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    resolvedAddress,
+    state.address,
+    state.category,
+    state.description,
+    state.district,
+    state.latitude,
+    state.longitude,
+    state.severity,
+    state.title,
+  ]);
+
+  // Cleanup object URL
+  useEffect(() => {
+    return () => {
+      if (state.imagePreviewUrl) {
+        URL.revokeObjectURL(state.imagePreviewUrl);
+      }
+    };
+  }, [state.imagePreviewUrl]);
 
   useEffect(() => {
     if (typeof navigator === "undefined" || !("permissions" in navigator) || !navigator.geolocation) {
@@ -239,21 +323,14 @@ export default function ReportPage() {
 
         navigator.geolocation.getCurrentPosition(
           (position) => {
-            if (!active) {
-              return;
-            }
-
+            if (!active) return;
             setLocationBias({
               latitude: Number(position.coords.latitude.toFixed(7)),
               longitude: Number(position.coords.longitude.toFixed(7)),
             });
           },
           () => {},
-          {
-            enableHighAccuracy: true,
-            maximumAge: 300_000,
-            timeout: 8_000,
-          },
+          { enableHighAccuracy: true, maximumAge: 300_000, timeout: 8_000 },
         );
       })
       .catch(() => {});
@@ -263,9 +340,46 @@ export default function ReportPage() {
     };
   }, []);
 
+  // Nearby duplicate check whenever valid coordinates or category change
+  useEffect(() => {
+    if (!isOnline || state.latitude === 0 || state.longitude === 0) {
+      setDuplicates([]);
+      return;
+    }
+
+    let active = true;
+    const timer = window.setTimeout(async () => {
+      try {
+        setDuplicateLoading(true);
+        const matches = await checkDuplicates({
+          latitude: state.latitude,
+          longitude: state.longitude,
+          category: state.category,
+          radiusMeters: 150,
+        });
+        if (active) {
+          setDuplicates(matches);
+        }
+      } catch {
+        if (active) {
+          setDuplicates([]);
+        }
+      } finally {
+        if (active) {
+          setDuplicateLoading(false);
+        }
+      }
+    }, 350);
+
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [isOnline, state.category, state.latitude, state.longitude]);
+
   useEffect(() => {
     const query = state.address.trim();
-    if (!canSearchAddressQuery(query)) {
+    if (!canSearchAddressQuery(query) || !isOnline) {
       setAddressSuggestions([]);
       setAddressSearchLoading(false);
       setAddressSearchError(null);
@@ -292,14 +406,10 @@ export default function ReportPage() {
         const rankedSuggestions = payload
           .map((item) => rankAddressSuggestion(query, item, locationBias))
           .sort((left, right) => {
-            if (right.rank !== left.rank) {
-              return right.rank - left.rank;
-            }
-
+            if (right.rank !== left.rank) return right.rank - left.rank;
             if (left.distanceKm !== null && right.distanceKm !== null) {
               return left.distanceKm - right.distanceKm;
             }
-
             return left.displayName.localeCompare(right.displayName);
           });
 
@@ -307,9 +417,7 @@ export default function ReportPage() {
         setAddressSuggestions(
           rankedSuggestions.filter((item) => {
             const key = `${normalizeSearchText(item.displayName)}:${item.latitude.toFixed(4)}:${item.longitude.toFixed(4)}`;
-            if (seen.has(key)) {
-              return false;
-            }
+            if (seen.has(key)) return false;
             seen.add(key);
             return true;
           }),
@@ -318,7 +426,6 @@ export default function ReportPage() {
         if (addressSearchRequestRef.current !== requestId) {
           return;
         }
-
         setAddressSuggestions([]);
         setAddressSearchError(
           error instanceof Error ? error.message : "Không tải được gợi ý địa chỉ lúc này.",
@@ -328,10 +435,10 @@ export default function ReportPage() {
           setAddressSearchLoading(false);
         }
       }
-    }, 550);
+    }, 500);
 
     return () => window.clearTimeout(timeoutId);
-  }, [locationBias, state.address, state.district]);
+  }, [isOnline, locationBias, state.address, state.district]);
 
   function handleSelectAddressSuggestion(suggestion: AddressSearchSuggestion): void {
     setState((current) => ({
@@ -348,16 +455,51 @@ export default function ReportPage() {
     setAddressSearchError(null);
   }
 
-  function getImageSizeError(file: File | null): string | null {
-    if (!file) {
-      return null;
+  async function handleImageSelected(rawFile: File | null): Promise<void> {
+    if (!rawFile) {
+      setState((current) => ({
+        ...current,
+        imageFile: null,
+        imagePreviewUrl: null,
+        imageSizeNote: null,
+        imageWidth: null,
+        imageHeight: null,
+        aiDetection: null,
+        aiError: null,
+      }));
+      return;
     }
 
-    if (file.size > MAX_REPORT_IMAGE_BYTES) {
-      return "Ảnh vượt quá giới hạn 16 MB. Vui lòng chọn ảnh nhỏ hơn.";
+    if (rawFile.size > MAX_REPORT_IMAGE_BYTES) {
+      setState((current) => ({
+        ...current,
+        imageFile: null,
+        imagePreviewUrl: null,
+        imageSizeNote: null,
+        aiDetection: null,
+        aiError: "Ảnh vượt quá giới hạn 16 MB. Vui lòng chọn ảnh nhỏ hơn.",
+        error: "Ảnh vượt quá giới hạn 16 MB. Vui lòng chọn ảnh nhỏ hơn.",
+      }));
+      return;
     }
 
-    return null;
+    const compressed = await compressImageFile(rawFile, { maxDimension: 1600, maxBytes: 1_500_000 });
+    const previewUrl = URL.createObjectURL(compressed.file);
+    const note = compressed.wasCompressed
+      ? `Đã tối ưu ảnh: ${formatBytes(rawFile.size)} → ${formatBytes(compressed.file.size)}`
+      : `Dung lượng ảnh: ${formatBytes(compressed.file.size)}`;
+
+    setState((current) => ({
+      ...current,
+      imageFile: compressed.file,
+      imagePreviewUrl: previewUrl,
+      imageSizeNote: note,
+      imageWidth: compressed.width,
+      imageHeight: compressed.height,
+      aiDetection: null,
+      aiError: null,
+      error: null,
+    }));
   }
 
   async function handleUseCurrentLocation(): Promise<void> {
@@ -396,13 +538,17 @@ export default function ReportPage() {
           setResolvedAddress((payload.displayName ?? "").trim() || null);
           setLocationBias({ latitude, longitude });
         } catch {
+          const fallbackAddress = `Tọa độ (${latitude}, ${longitude})`;
           setState((current) => ({
             ...current,
             latitude,
             longitude,
+            address: current.address.trim() ? current.address : fallbackAddress,
             locating: false,
-            locationError: "Đã lấy được tọa độ, nhưng chưa trả được địa chỉ. Bạn có thể nhập tay rồi chọn gợi ý.",
+            locationError:
+              "Đã lấy được tọa độ GPS. Khi có mạng bạn có thể chọn gợi ý địa chỉ chi tiết hơn.",
           }));
+          setResolvedAddress((current) => current ?? fallbackAddress);
         }
       },
       (error) => {
@@ -415,11 +561,7 @@ export default function ReportPage() {
               : "Không thể lấy vị trí lúc này.",
         }));
       },
-      {
-        enableHighAccuracy: true,
-        maximumAge: 60_000,
-        timeout: 12_000,
-      },
+      { enableHighAccuracy: true, maximumAge: 60_000, timeout: 12_000 },
     );
   }
 
@@ -441,15 +583,6 @@ export default function ReportPage() {
       return;
     }
 
-    const imageSizeError = getImageSizeError(state.imageFile);
-    if (imageSizeError) {
-      setState((current) => ({
-        ...current,
-        aiError: imageSizeError,
-      }));
-      return;
-    }
-
     try {
       setState((current) => ({
         ...current,
@@ -462,6 +595,8 @@ export default function ReportPage() {
         ...current,
         category: detection.category,
         severity: detection.severity,
+        imageWidth: detection.imageWidth ?? current.imageWidth,
+        imageHeight: detection.imageHeight ?? current.imageHeight,
         aiDetection: detection,
         aiError: null,
         aiLoading: false,
@@ -473,6 +608,147 @@ export default function ReportPage() {
         aiLoading: false,
         aiDetection: null,
         aiError: error instanceof Error ? error.message : "Không thể phân tích ảnh lúc này.",
+      }));
+    }
+  }
+
+  async function handleConfirmExisting(duplicate: Incident): Promise<void> {
+    const token = readAuthToken();
+    if (!token) {
+      setState((current) => ({
+        ...current,
+        error: "Vui lòng đăng nhập để xác nhận sự cố có sẵn.",
+      }));
+      return;
+    }
+
+    try {
+      setConfirmingDuplicateId(duplicate.id);
+      const result = await voteForIncident(duplicate.id, token);
+      setDuplicates((current) =>
+        current.map((item) =>
+          item.id === duplicate.id ? { ...item, votes: result.votes, status: result.status } : item,
+        ),
+      );
+      setState((current) => ({
+        ...current,
+        success: `Đã xác nhận sự cố có sẵn "${duplicate.title}" (+1 lượt quan tâm).`,
+        error: null,
+      }));
+    } catch (voteError) {
+      setState((current) => ({
+        ...current,
+        error: voteError instanceof Error ? voteError.message : "Không thể xác nhận sự cố có sẵn.",
+      }));
+    } finally {
+      setConfirmingDuplicateId(null);
+    }
+  }
+
+  const queueCurrentReportOffline = useCallback(async () => {
+    const imageDataUrl = state.imageFile ? await fileToDataUrl(state.imageFile).catch(() => null) : null;
+    const nextQueue = enqueueOfflineReport({
+      localId: `offline-${Date.now()}`,
+      title: state.title.trim(),
+      description: state.description.trim(),
+      category: state.category,
+      severity: state.severity,
+      district: state.district.trim(),
+      address: state.address.trim(),
+      latitude: state.latitude,
+      longitude: state.longitude,
+      imageDataUrl,
+      imageName: state.imageFile?.name ?? null,
+      aiCategory: state.aiDetection?.category ?? null,
+      aiSeverity: state.aiDetection?.severity ?? null,
+      aiConfidence: state.aiDetection?.confidence ?? null,
+      aiDetectionsJson: state.aiDetection?.detections?.length
+        ? JSON.stringify(state.aiDetection.detections)
+        : null,
+      imageWidth: state.imageWidth,
+      imageHeight: state.imageHeight,
+      queuedAt: new Date().toISOString(),
+    });
+    setOfflineQueue(nextQueue);
+    clearReportDraft();
+    setState((current) => ({
+      ...current,
+      title: "",
+      description: "",
+      district: "",
+      address: "",
+      imageFile: null,
+      imagePreviewUrl: null,
+      imageSizeNote: null,
+      aiDetection: null,
+      aiError: null,
+      error: null,
+      loading: false,
+      success: "Đang ngoại tuyến — báo cáo đã được lưu vào hàng đợi trên thiết bị để đồng bộ khi có mạng.",
+    }));
+    setResolvedAddress(null);
+  }, [state]);
+
+  async function handleSyncQueue(): Promise<void> {
+    const token = readAuthToken();
+    if (!token) {
+      setState((current) => ({
+        ...current,
+        error: "Vui lòng đăng nhập để đồng bộ hàng đợi ngoại tuyến.",
+      }));
+      return;
+    }
+    if (offlineQueue.length === 0) {
+      return;
+    }
+
+    setSyncingQueue(true);
+    let syncedCount = 0;
+    for (const item of offlineQueue) {
+      try {
+        const files: File[] = [];
+        if (item.imageDataUrl) {
+          files.push(await dataUrlToFile(item.imageDataUrl, item.imageName || "offline-report.jpg"));
+        }
+        await createIncident(
+          {
+            title: item.title,
+            description: item.description,
+            category: item.category,
+            severity: item.severity,
+            district: item.district,
+            address: item.address,
+            latitude: item.latitude,
+            longitude: item.longitude,
+            images: files,
+            aiCategory: item.aiCategory,
+            aiSeverity: item.aiSeverity,
+            aiConfidence: item.aiConfidence,
+            aiDetectionsJson: item.aiDetectionsJson,
+            imageWidth: item.imageWidth,
+            imageHeight: item.imageHeight,
+          },
+          token,
+        );
+        const remaining = removeOfflineReport(item.localId);
+        setOfflineQueue(remaining);
+        syncedCount += 1;
+      } catch {
+        // Giữ lại mục chưa đồng bộ được để thử lại sau
+      }
+    }
+    setSyncingQueue(false);
+
+    if (syncedCount > 0) {
+      setState((current) => ({
+        ...current,
+        success: `Đã đồng bộ thành công ${syncedCount} báo cáo từ hàng đợi ngoại tuyến.`,
+        error: null,
+      }));
+    } else {
+      setState((current) => ({
+        ...current,
+        error: "Không thể đồng bộ hàng đợi lúc này. Vui lòng kiểm tra kết nối mạng.",
       }));
     }
   }
@@ -498,22 +774,18 @@ export default function ReportPage() {
       return;
     }
 
-    if (resolvedAddress !== state.address.trim()) {
+    if (isOnline && resolvedAddress !== state.address.trim()) {
       setState((current) => ({
         ...current,
-        error: "Địa chỉ hiện chưa được định vị chính xác. Hãy chọn một gợi ý địa chỉ hoặc bấm 'Dùng vị trí hiện tại' trước khi gửi.",
+        error:
+          "Địa chỉ hiện chưa được định vị chính xác. Hãy chọn một gợi ý địa chỉ hoặc bấm 'Dùng vị trí hiện tại' trước khi gửi.",
         success: null,
       }));
       return;
     }
 
-    const imageSizeError = getImageSizeError(state.imageFile);
-    if (imageSizeError) {
-      setState((current) => ({
-        ...current,
-        error: imageSizeError,
-        success: null,
-      }));
+    if (!isOnline) {
+      await queueCurrentReportOffline();
       return;
     }
 
@@ -538,9 +810,17 @@ export default function ReportPage() {
           aiCategory: state.aiDetection?.category ?? null,
           aiSeverity: state.aiDetection?.severity ?? null,
           aiConfidence: state.aiDetection?.confidence ?? null,
+          aiDetectionsJson: state.aiDetection?.detections?.length
+            ? JSON.stringify(state.aiDetection.detections)
+            : null,
+          imageWidth: state.imageWidth,
+          imageHeight: state.imageHeight,
         },
         token,
       );
+      clearReportDraft();
+      setDraftRestored(false);
+      setDuplicates([]);
       setState((current) => ({
         ...current,
         title: "",
@@ -548,6 +828,10 @@ export default function ReportPage() {
         district: "",
         address: "",
         imageFile: null,
+        imagePreviewUrl: null,
+        imageSizeNote: null,
+        imageWidth: null,
+        imageHeight: null,
         aiDetection: null,
         aiError: null,
         error: null,
@@ -556,6 +840,10 @@ export default function ReportPage() {
       }));
       setResolvedAddress(null);
     } catch (error) {
+      if (error instanceof TypeError) {
+        await queueCurrentReportOffline();
+        return;
+      }
       setState((current) => ({
         ...current,
         loading: false,
@@ -569,8 +857,64 @@ export default function ReportPage() {
     <StudentShell
       activeHref="/report"
       title="Báo cáo sự cố"
-      subtitle="Chụp ảnh, để AI gợi ý phân loại, xác nhận vị trí và gửi báo cáo đến hệ thống xử lý đô thị."
+      subtitle="Chụp ảnh, để AI gợi ý phân loại, kiểm tra trùng lặp quanh bạn và gửi báo cáo đến hệ thống xử lý đô thị."
     >
+      {!isOnline ? (
+        <section className="rounded-2xl border border-secondary/45 bg-[rgba(254,203,0,0.12)] px-4 py-3 text-sm text-foreground">
+          Bạn đang ngoại tuyến. Bản nháp vẫn được lưu tự động và báo cáo gửi đi sẽ nằm trong hàng đợi để đồng bộ khi có mạng.
+        </section>
+      ) : null}
+
+      {offlineQueue.length > 0 ? (
+        <section className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-primary/40 bg-[rgba(133,173,255,0.12)] px-4 py-3 text-sm">
+          <span>
+            Có <strong>{offlineQueue.length}</strong> báo cáo đang chờ đồng bộ trong hàng đợi ngoại tuyến.
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void handleSyncQueue()}
+              disabled={syncingQueue || !isOnline}
+              className="rounded-xl bg-primary px-3.5 py-1.5 text-xs font-semibold text-[#04152d] disabled:opacity-60"
+            >
+              {syncingQueue ? "Đang đồng bộ..." : "Đồng bộ ngay"}
+            </button>
+            <Link
+              href="/my-reports"
+              className="rounded-xl border border-outline-variant/40 px-3 py-1.5 text-xs font-semibold text-foreground"
+            >
+              Xem hàng đợi
+            </Link>
+          </div>
+        </section>
+      ) : null}
+
+      {draftRestored ? (
+        <section className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-outline-variant/35 bg-surface-high px-4 py-2.5 text-xs text-text-secondary">
+          <span>Đã tự động khôi phục bản nháp báo cáo trước đó của bạn.</span>
+          <button
+            type="button"
+            onClick={() => {
+              clearReportDraft();
+              setDraftRestored(false);
+              setState((current) => ({
+                ...current,
+                title: "",
+                description: "",
+                district: "",
+                address: "",
+                latitude: 0,
+                longitude: 0,
+              }));
+              setResolvedAddress(null);
+            }}
+            className="font-semibold text-primary hover:underline"
+          >
+            Xóa bản nháp
+          </button>
+        </section>
+      ) : null}
+
       {state.error ? (
         <section className="rounded-2xl border border-[rgba(255,113,98,0.35)] bg-[rgba(255,113,98,0.12)] px-4 py-3 text-sm text-foreground">
           {state.error}
@@ -588,27 +932,16 @@ export default function ReportPage() {
           <div className="mt-4 rounded-2xl border border-dashed border-outline-variant/55 bg-surface-high p-6">
             <p className="headline text-xl text-foreground">Tải ảnh hiện trường</p>
             <p className="mt-2 text-sm text-text-secondary">
-              Hệ thống YOLO sẽ gợi ý loại sự cố và mức độ ưu tiên trước khi bạn gửi báo cáo.
+              Ảnh sẽ tự động nén tối ưu trên trình duyệt trước khi gửi cho YOLO nhận diện loại sự cố và khung đối tượng.
             </p>
             <div className="mt-5 grid gap-3 sm:grid-cols-[1fr_auto]">
               <input
                 type="file"
                 accept="image/png,image/jpeg,image/webp"
                 className="w-full rounded-xl border border-outline-variant/40 bg-surface-card px-3 py-2 text-sm"
-                onChange={(event) =>
-                  setState((current) => {
-                    const nextFile = event.target.files?.[0] ?? null;
-                    const imageSizeError = getImageSizeError(nextFile);
-
-                    return {
-                      ...current,
-                      imageFile: imageSizeError ? null : nextFile,
-                      aiDetection: null,
-                      aiError: imageSizeError,
-                      error: imageSizeError ?? current.error,
-                    };
-                  })
-                }
+                onChange={(event) => {
+                  void handleImageSelected(event.target.files?.[0] ?? null);
+                }}
               />
               <button
                 type="button"
@@ -622,11 +955,30 @@ export default function ReportPage() {
               </button>
             </div>
             {state.imageFile ? (
-              <p className="mt-3 text-sm text-text-secondary">Ảnh đã chọn: {state.imageFile.name}</p>
+              <p className="mt-3 text-xs text-text-secondary">
+                Ảnh đã chọn: {state.imageFile.name} · {state.imageSizeNote}
+                {state.imageWidth && state.imageHeight ? ` · ${state.imageWidth}×${state.imageHeight}px` : ""}
+              </p>
             ) : null}
             {state.aiError ? (
               <p className="mt-3 text-sm text-tertiary">{state.aiError}</p>
             ) : null}
+
+            {state.imagePreviewUrl ? (
+              <div className="mt-4">
+                <AiBoundingBoxImage
+                  src={state.imagePreviewUrl}
+                  alt="Xem trước ảnh hiện trường"
+                  detections={state.aiDetection?.detections}
+                  imageWidth={state.imageWidth}
+                  imageHeight={state.imageHeight}
+                  modelVersion={state.aiDetection?.modelVersion}
+                  latencyMs={state.aiDetection?.inferenceMs}
+                  badgeLabel="Ảnh hiện trường"
+                />
+              </div>
+            ) : null}
+
             {state.aiDetection ? (
               <div className="mt-4 rounded-2xl border border-primary/30 bg-[rgba(133,173,255,0.12)] p-4">
                 <p className="text-sm font-semibold text-primary">
@@ -634,7 +986,7 @@ export default function ReportPage() {
                 </p>
                 <div className="mt-3 flex flex-wrap gap-2">
                   <span className="rounded-full bg-surface-low px-3 py-1 text-xs uppercase tracking-[0.14em]">
-                    {categoryLabels[state.aiDetection.category as keyof typeof categoryLabels] ?? state.aiDetection.category}
+                    {formatCategoryLabel(state.aiDetection.category)}
                   </span>
                   <span className="rounded-full bg-surface-low px-3 py-1 text-xs uppercase tracking-[0.14em]">
                     {severityLabels[state.aiDetection.severity]}
@@ -678,6 +1030,53 @@ export default function ReportPage() {
 
         <article className="panel rounded-3xl p-6 lg:col-span-5">
           <h2 className="headline text-2xl font-bold">Thông tin báo cáo</h2>
+
+          {duplicateLoading ? (
+            <p className="mt-3 text-xs text-text-secondary">Đang kiểm tra sự cố trùng lặp trong bán kính 150 m...</p>
+          ) : null}
+
+          {duplicates.length > 0 ? (
+            <div className="mt-4 rounded-2xl border border-secondary/45 bg-[rgba(254,203,0,0.1)] p-4">
+              <p className="text-xs font-bold uppercase tracking-[0.16em] text-secondary">
+                Phát hiện {duplicates.length} sự cố tương tự gần vị trí này
+              </p>
+              <p className="mt-1 text-xs text-text-secondary">
+                Bạn có thể xác nhận sự cố đã tồn tại để tăng độ ưu tiên thay vì tạo báo cáo trùng.
+              </p>
+              <div className="mt-3 space-y-2.5">
+                {duplicates.slice(0, 3).map((dup) => (
+                  <div
+                    key={dup.id}
+                    className="rounded-xl border border-outline-variant/30 bg-surface-card p-3"
+                  >
+                    <p className="text-sm font-semibold text-foreground">{dup.title}</p>
+                    <p className="mt-1 text-xs text-text-secondary">
+                      {formatCategoryLabel(dup.category)} · {dup.address} · {dup.votes} lượt xác nhận
+                    </p>
+                    <div className="mt-2.5 flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void handleConfirmExisting(dup)}
+                        disabled={confirmingDuplicateId === dup.id}
+                        className="rounded-lg bg-secondary px-3 py-1.5 text-xs font-semibold text-[#231900] transition hover:brightness-110 disabled:opacity-60"
+                      >
+                        {confirmingDuplicateId === dup.id
+                          ? "Đang xác nhận..."
+                          : "Xác nhận sự cố có sẵn"}
+                      </button>
+                      <Link
+                        href={`/incidents/${dup.id}`}
+                        className="rounded-lg border border-outline-variant/40 px-3 py-1.5 text-xs font-medium text-foreground hover:border-primary/60"
+                      >
+                        Xem chi tiết
+                      </Link>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : null}
+
           <form className="mt-4 space-y-4" onSubmit={handleSubmit}>
             <div>
               <label className="text-sm text-text-secondary">Tiêu đề</label>
@@ -814,9 +1213,6 @@ export default function ReportPage() {
               <p className="mt-2 text-xs text-text-secondary">
                 Hãy nhập tên đường, phường, quận hoặc mốc để nhận gợi ý. Hệ thống sẽ tự ghép thêm khu vực bạn nhập và ngữ cảnh Việt Nam để tìm chính xác hơn.
               </p>
-              <p className="mt-1 text-xs text-text-secondary">
-                Với địa chỉ ngắn như số nhà hoặc ngách, hãy chọn lại một gợi ý sau khi nhập để hệ thống lấy đúng tọa độ đánh dấu trên bản đồ.
-              </p>
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div className="col-span-2">
@@ -870,7 +1266,11 @@ export default function ReportPage() {
               disabled={state.loading}
               className="w-full rounded-xl bg-linear-to-r from-primary to-primary-dim px-4 py-3 font-semibold text-[#00183f]"
             >
-              {state.loading ? "Đang gửi báo cáo..." : "Gửi báo cáo"}
+              {state.loading
+                ? "Đang gửi báo cáo..."
+                : isOnline
+                  ? "Gửi báo cáo"
+                  : "Lưu vào hàng đợi ngoại tuyến"}
             </button>
           </form>
         </article>
@@ -878,4 +1278,3 @@ export default function ReportPage() {
     </StudentShell>
   );
 }
-

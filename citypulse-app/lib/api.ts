@@ -1,7 +1,6 @@
 /**
  * File: api.ts
  * Standardized to production level by 8-step process
- * Date: 2026-06-07
  * Original purpose: Typed frontend API client for the CityPulse backend
  */
 
@@ -23,6 +22,10 @@ export type UiIncidentStatus =
 
 export type Severity = "LOW" | "MEDIUM" | "HIGH" | "CRITICAL";
 
+export type SlaStatus = "ON_TRACK" | "AT_RISK" | "BREACHED" | "MET";
+
+export type ImageRole = "BEFORE_EVIDENCE" | "AFTER_PROOF";
+
 export type DashboardStats = {
   totalIncidents: number;
   reported: number;
@@ -42,12 +45,70 @@ export type DistrictBreakdown = {
   total: number;
 };
 
+export type CategoryBreakdownItem = {
+  category: string;
+  total: number;
+};
+
+export type DistrictBacklogItem = {
+  district: string;
+  openIncidents: number;
+  breachedIncidents: number;
+  atRiskIncidents: number;
+};
+
+export type SlaMetrics = {
+  totalOpen: number;
+  onTrack: number;
+  atRisk: number;
+  breached: number;
+  resolvedWithinSla: number;
+  resolvedTotal: number;
+  slaComplianceRate: number;
+  districtBacklog?: DistrictBacklogItem[];
+};
+
 export type AuthSession = {
   token: string;
   userId: string;
   fullName: string;
   email: string;
   role: Role;
+  phone?: string | null;
+  avatarUrl?: string | null;
+  civicXp?: number;
+};
+
+export type UpdateProfileInput = {
+  fullName: string;
+  phone?: string | null;
+  avatarUrl?: string | null;
+};
+
+export type ChangePasswordInput = {
+  currentPassword: string;
+  newPassword: string;
+};
+
+export type ForgotPasswordResponse = {
+  message: string;
+  devResetToken?: string | null;
+};
+
+export type ResetPasswordInput = {
+  token: string;
+  newPassword: string;
+};
+
+export type UserSummary = {
+  id: string;
+  fullName: string;
+  email: string;
+  role: Role;
+  createdAt: string;
+  phone?: string | null;
+  active?: boolean;
+  civicXp?: number;
 };
 
 type IncidentResponse = {
@@ -64,9 +125,20 @@ type IncidentResponse = {
   createdAt: string;
   reporterId: string;
   reporterName: string;
+  assignedToId?: string | null;
+  assignedToName?: string | null;
+  resolutionNote?: string | null;
+  resolvedAt?: string | null;
   images?: IncidentImage[];
   votes: number;
   comments: number;
+  slaDueAt?: string | null;
+  slaStatus?: SlaStatus | null;
+  reopenCount?: number;
+  citizenVerified?: boolean | null;
+  citizenVerifiedAt?: string | null;
+  citizenVerificationNote?: string | null;
+  updatedAt?: string | null;
 };
 
 export type Incident = {
@@ -83,9 +155,20 @@ export type Incident = {
   createdAt: string;
   reporterId: string;
   reporterName: string;
+  assignedToId?: string | null;
+  assignedToName?: string | null;
+  resolutionNote?: string | null;
+  resolvedAt?: string | null;
   images: IncidentImage[];
   votes: number;
   comments: number;
+  slaDueAt?: string | null;
+  slaStatus?: SlaStatus | null;
+  reopenCount?: number;
+  citizenVerified?: boolean | null;
+  citizenVerifiedAt?: string | null;
+  citizenVerificationNote?: string | null;
+  updatedAt?: string | null;
 };
 
 export type IncidentImage = {
@@ -99,6 +182,12 @@ export type IncidentImage = {
   aiConfidence: number | null;
   displayOrder: number;
   createdAt: string;
+  imageRole?: ImageRole | null;
+  imageWidth?: number | null;
+  imageHeight?: number | null;
+  aiDetectionsJson?: string | null;
+  aiModelVersion?: string | null;
+  aiLatencyMs?: number | null;
 };
 
 export type Comment = {
@@ -166,7 +255,10 @@ export type NotificationType =
   | "INCIDENT_VOTED"
   | "INCIDENT_CONFIRMED"
   | "INCIDENT_STATUS_CHANGED"
-  | "INCIDENT_ASSIGNED";
+  | "INCIDENT_ASSIGNED"
+  | "INCIDENT_REOPENED"
+  | "SLA_ALERT"
+  | "RESOLUTION_VERIFIED";
 
 export type NotificationItem = {
   id: string;
@@ -185,6 +277,109 @@ export type NotificationSummary = {
 
 export type UpdateIncidentStatusInput = {
   status: ApiIncidentStatus;
+  note?: string;
+};
+
+export type UpdateIncidentInput = {
+  title: string;
+  description: string;
+  category: string;
+  severity: Severity;
+  district: string;
+  address: string;
+  latitude: number;
+  longitude: number;
+};
+
+export type HeatmapPoint = {
+  latitude: number;
+  longitude: number;
+  intensity: number;
+};
+
+export type DuplicateCheckParams = {
+  latitude: number;
+  longitude: number;
+  category?: string;
+  radiusMeters?: number;
+};
+
+export type PriorityArea = {
+  district: string;
+  score: number;
+  totalIncidents: number;
+  openIncidents: number;
+  criticalCount: number;
+  highCount: number;
+  breachedSlaCount: number;
+  totalVotes: number;
+  oldestOpenDays: number;
+  priorityLevel: string;
+  reason: string;
+  topIncidentId: string | null;
+  topIncidentTitle: string | null;
+};
+
+export type AuditLogEntry = {
+  id: string;
+  incidentId: string | null;
+  actorId: string | null;
+  actorName?: string | null;
+  action: string;
+  entityType: string;
+  entityId: string | null;
+  summary: string;
+  metadataJson?: string | null;
+  createdAt: string;
+};
+
+export type NotificationOutboxEntry = {
+  id: string;
+  userId: string | null;
+  channel: "EMAIL" | "PUSH" | string;
+  recipient: string;
+  subject: string;
+  body: string;
+  status: "SENT" | "SIMULATED" | "FAILED" | string;
+  errorMessage?: string | null;
+  createdAt: string;
+};
+
+export type BadgeItem = {
+  code: string;
+  name: string;
+  description: string;
+  earned: boolean;
+};
+
+export type MyGamification = {
+  userId: string;
+  fullName: string;
+  civicXp: number;
+  rank: number;
+  badges: BadgeItem[];
+  reportsCount: number;
+  votesCount: number;
+  verificationsCount: number;
+};
+
+export type LeaderboardUser = {
+  userId: string;
+  fullName: string;
+  civicXp: number;
+  rank: number;
+  topBadge?: string;
+};
+
+export type DistrictActivity = {
+  district: string;
+  totalIncidents: number;
+  resolvedIncidents: number;
+};
+
+export type LeaderboardResponse = {
+  topCitizens: LeaderboardUser[];
+  topDistricts: DistrictActivity[];
 };
 
 export type AiDetection = {
@@ -206,6 +401,11 @@ export type AiDetectionResponse = {
   confidence: number;
   summary: string;
   detections: AiDetection[];
+  imageWidth?: number | null;
+  imageHeight?: number | null;
+  modelVersion?: string | null;
+  inferenceMs?: number | null;
+  mockMode?: boolean | null;
 };
 
 export type RegisterInput = {
@@ -237,6 +437,23 @@ export type CreateIncidentInput = {
   aiCategory?: string | null;
   aiSeverity?: Severity | null;
   aiConfidence?: number | null;
+  aiDetectionsJson?: string | null;
+  imageWidth?: number | null;
+  imageHeight?: number | null;
+};
+
+export type IncidentFilterParams = {
+  status?: ApiIncidentStatus;
+  district?: string;
+  category?: string;
+  severity?: Severity;
+  q?: string;
+  minVotes?: number;
+  minComments?: number;
+  minAiConfidence?: number;
+  from?: string;
+  to?: string;
+  assignedToId?: string;
 };
 
 export type AddressSearchInput = {
@@ -273,8 +490,8 @@ export class ApiError extends Error {
   }
 }
 
-type RequestOptions = {
-  method?: "GET" | "POST" | "PATCH";
+export type RequestOptions = {
+  method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   body?: BodyInit | null;
   headers?: HeadersInit;
   token?: string | null;
@@ -289,7 +506,7 @@ export function getApiBaseUrl(): string {
 }
 
 export function getMediaUrl(path: string): string {
-  if (path.startsWith("http://") || path.startsWith("https://")) {
+  if (path.startsWith("http://") || path.startsWith("https://") || path.startsWith("data:")) {
     return path;
   }
   return `${getApiBaseUrl()}${path.startsWith("/") ? path : `/${path}`}`;
@@ -318,15 +535,24 @@ async function requestJson<T>(path: string, options: RequestOptions = {}): Promi
     throw new ApiError(message, response.status);
   }
 
-  return (await response.json()) as T;
+  if (response.status === 204) {
+    return undefined as T;
+  }
+
+  const text = await response.text();
+  if (!text) {
+    return undefined as T;
+  }
+
+  return JSON.parse(text) as T;
 }
 
 async function parseErrorMessage(response: Response): Promise<string> {
   try {
     const payload = (await response.json()) as { message?: string };
-    return payload.message?.trim() || `Request failed with status ${response.status}`;
+    return payload.message?.trim() || `Yêu cầu thất bại (mã ${response.status})`;
   } catch {
-    return `Request failed with status ${response.status}`;
+    return `Yêu cầu thất bại (mã ${response.status})`;
   }
 }
 
@@ -367,24 +593,29 @@ function normalizeSession(session: AuthSession): AuthSession {
   return {
     token: session.token,
     userId: session.userId,
-    fullName: session.fullName.trim(),
-    email: session.email.trim().toLowerCase(),
+    fullName: (session.fullName ?? "").trim(),
+    email: (session.email ?? "").trim().toLowerCase(),
     role: session.role,
+    phone: session.phone ?? null,
+    avatarUrl: session.avatarUrl ?? null,
+    civicXp: session.civicXp ?? 0,
   };
 }
 
 /**
  * Fetches dashboard summary statistics for operations users.
  */
-export function getDashboardStats(token?: string | null): Promise<DashboardStats> {
-  return requestJson<DashboardStats>("/api/dashboard/stats", { token });
+export function getDashboardStats(token?: string | null, days?: number): Promise<DashboardStats> {
+  const query = days ? `?days=${days}` : "";
+  return requestJson<DashboardStats>(`/api/dashboard/stats${query}`, { token });
 }
 
 /**
  * Fetches daily incident trend points.
  */
-export async function getDashboardTrends(token?: string | null): Promise<DailyTrend[]> {
-  const response = await requestJson<Array<{ day: string; total: number }>>("/api/dashboard/trends", {
+export async function getDashboardTrends(token?: string | null, days?: number): Promise<DailyTrend[]> {
+  const query = days ? `?days=${days}` : "";
+  const response = await requestJson<Array<{ day: string; total: number }>>(`/api/dashboard/trends${query}`, {
     token,
   });
   return response.map((item) => ({
@@ -396,8 +627,19 @@ export async function getDashboardTrends(token?: string | null): Promise<DailyTr
 /**
  * Fetches top district breakdown for dashboard highlights.
  */
-export function getDashboardAreas(token?: string | null): Promise<DistrictBreakdown[]> {
-  return requestJson<DistrictBreakdown[]>("/api/dashboard/areas", { token });
+export function getDashboardAreas(token?: string | null, days?: number): Promise<DistrictBreakdown[]> {
+  const query = days ? `?days=${days}` : "";
+  return requestJson<DistrictBreakdown[]>(`/api/dashboard/areas${query}`, { token });
+}
+
+export function getCategoryBreakdown(token?: string | null, days?: number): Promise<CategoryBreakdownItem[]> {
+  const query = days ? `?days=${days}` : "";
+  return requestJson<CategoryBreakdownItem[]>(`/api/dashboard/categories${query}`, { token });
+}
+
+export function getSlaMetrics(token?: string | null, days?: number): Promise<SlaMetrics> {
+  const query = days ? `?days=${days}` : "";
+  return requestJson<SlaMetrics>(`/api/dashboard/sla${query}`, { token });
 }
 
 /**
@@ -441,6 +683,48 @@ export async function getCurrentSession(token?: string | null): Promise<AuthSess
   return normalizeSession(response);
 }
 
+export async function updateProfile(input: UpdateProfileInput, token: string): Promise<AuthSession> {
+  const response = await requestJson<AuthSession>("/api/auth/profile", {
+    method: "PUT",
+    token,
+    body: JSON.stringify(input),
+  });
+  return normalizeSession(response);
+}
+
+export async function uploadAvatar(file: File, token: string): Promise<AuthSession> {
+  const form = new FormData();
+  form.set("file", file);
+  const response = await requestJson<AuthSession>("/api/auth/profile/avatar", {
+    method: "POST",
+    token,
+    body: form,
+  });
+  return normalizeSession(response);
+}
+
+export function changePassword(input: ChangePasswordInput, token: string): Promise<{ message: string }> {
+  return requestJson<{ message: string }>("/api/auth/change-password", {
+    method: "POST",
+    token,
+    body: JSON.stringify(input),
+  });
+}
+
+export function forgotPassword(email: string): Promise<ForgotPasswordResponse> {
+  return requestJson<ForgotPasswordResponse>("/api/auth/forgot-password", {
+    method: "POST",
+    body: JSON.stringify({ email }),
+  });
+}
+
+export function resetPassword(input: ResetPasswordInput): Promise<{ message: string }> {
+  return requestJson<{ message: string }>("/api/auth/reset-password", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
 /**
  * Returns the current user's incidents.
  */
@@ -452,19 +736,41 @@ export async function getMyIncidents(token: string): Promise<Incident[]> {
 /**
  * Returns a public list of incidents, optionally filtered.
  */
-export async function getIncidents(filters?: {
-  status?: ApiIncidentStatus;
-  district?: string;
-}): Promise<Incident[]> {
+export async function getIncidents(filters?: IncidentFilterParams): Promise<Incident[]> {
   const searchParams = new URLSearchParams();
-  if (filters?.status) {
-    searchParams.set("status", filters.status);
-  }
-  if (filters?.district) {
-    searchParams.set("district", filters.district);
-  }
+  if (filters?.status) searchParams.set("status", filters.status);
+  if (filters?.district) searchParams.set("district", filters.district);
+  if (filters?.category) searchParams.set("category", filters.category);
+  if (filters?.severity) searchParams.set("severity", filters.severity);
+  if (filters?.q?.trim()) searchParams.set("q", filters.q.trim());
+  if (filters?.minVotes !== undefined) searchParams.set("minVotes", String(filters.minVotes));
+  if (filters?.minComments !== undefined) searchParams.set("minComments", String(filters.minComments));
+  if (filters?.minAiConfidence !== undefined) searchParams.set("minAiConfidence", String(filters.minAiConfidence));
+  if (filters?.from) searchParams.set("from", filters.from);
+  if (filters?.to) searchParams.set("to", filters.to);
+  if (filters?.assignedToId) searchParams.set("assignedToId", filters.assignedToId);
+
   const query = searchParams.size > 0 ? `?${searchParams.toString()}` : "";
   const response = await requestJson<IncidentResponse[]>(`/api/incidents${query}`);
+  return response.map(normalizeIncident);
+}
+
+export function getHeatmapPoints(): Promise<HeatmapPoint[]> {
+  return requestJson<HeatmapPoint[]>("/api/incidents/heatmap");
+}
+
+export async function checkDuplicates(params: DuplicateCheckParams): Promise<Incident[]> {
+  const searchParams = new URLSearchParams({
+    latitude: String(params.latitude),
+    longitude: String(params.longitude),
+  });
+  if (params.category) {
+    searchParams.set("category", params.category);
+  }
+  if (params.radiusMeters !== undefined) {
+    searchParams.set("radiusMeters", String(params.radiusMeters));
+  }
+  const response = await requestJson<IncidentResponse[]>(`/api/incidents/duplicates?${searchParams.toString()}`);
   return response.map(normalizeIncident);
 }
 
@@ -473,6 +779,56 @@ export async function getIncidents(filters?: {
  */
 export async function getIncident(id: string): Promise<Incident> {
   const response = await requestJson<IncidentResponse>(`/api/incidents/${id}`);
+  return normalizeIncident(response);
+}
+
+export async function updateIncident(id: string, input: UpdateIncidentInput, token: string): Promise<Incident> {
+  const response = await requestJson<IncidentResponse>(`/api/incidents/${id}`, {
+    method: "PUT",
+    token,
+    body: JSON.stringify(input),
+  });
+  return normalizeIncident(response);
+}
+
+export async function deleteIncident(id: string, token: string): Promise<void> {
+  await requestJson<void>(`/api/incidents/${id}`, {
+    method: "DELETE",
+    token,
+  });
+}
+
+export async function uploadResolutionProof(
+  id: string,
+  input: { images: File[]; note?: string; markResolved?: boolean },
+  token: string,
+): Promise<Incident> {
+  const form = new FormData();
+  input.images.forEach((image) => form.append("images", image));
+  if (input.note?.trim()) {
+    form.set("note", input.note.trim());
+  }
+  if (input.markResolved !== undefined) {
+    form.set("markResolved", String(input.markResolved));
+  }
+  const response = await requestJson<IncidentResponse>(`/api/incidents/${id}/resolution-proof`, {
+    method: "POST",
+    token,
+    body: form,
+  });
+  return normalizeIncident(response);
+}
+
+export async function verifyResolution(
+  id: string,
+  input: { confirmed: boolean; note?: string },
+  token: string,
+): Promise<Incident> {
+  const response = await requestJson<IncidentResponse>(`/api/incidents/${id}/verify-resolution`, {
+    method: "POST",
+    token,
+    body: JSON.stringify(input),
+  });
   return normalizeIncident(response);
 }
 
@@ -577,6 +933,15 @@ export async function createIncident(input: CreateIncidentInput, token: string):
     if (input.aiConfidence !== null && input.aiConfidence !== undefined) {
       form.set("aiConfidence", String(input.aiConfidence));
     }
+    if (input.aiDetectionsJson) {
+      form.set("aiDetectionsJson", input.aiDetectionsJson);
+    }
+    if (input.imageWidth !== null && input.imageWidth !== undefined) {
+      form.set("imageWidth", String(input.imageWidth));
+    }
+    if (input.imageHeight !== null && input.imageHeight !== undefined) {
+      form.set("imageHeight", String(input.imageHeight));
+    }
 
     input.images.forEach((image) => form.append("images", image));
 
@@ -619,6 +984,123 @@ export async function updateIncidentStatus(
     body: JSON.stringify(input),
   });
   return normalizeIncident(response);
+}
+
+export function getAdminUsers(token: string): Promise<UserSummary[]> {
+  return requestJson<UserSummary[]>("/api/admin/users", { token });
+}
+
+export function getAssignableUsers(token: string): Promise<UserSummary[]> {
+  return requestJson<UserSummary[]>("/api/admin/users/assignable", { token });
+}
+
+export function updateUserRole(userId: string, role: Role, token: string): Promise<UserSummary> {
+  return requestJson<UserSummary>(`/api/admin/users/${userId}/role`, {
+    method: "PATCH",
+    token,
+    body: JSON.stringify({ role }),
+  });
+}
+
+export function toggleUserActive(userId: string, active: boolean, token: string): Promise<UserSummary> {
+  return requestJson<UserSummary>(`/api/admin/users/${userId}/active`, {
+    method: "PATCH",
+    token,
+    body: JSON.stringify({ active }),
+  });
+}
+
+export async function assignIncident(
+  incidentId: string,
+  assignedToUserId: string,
+  note: string | undefined,
+  token: string,
+): Promise<Incident> {
+  const response = await requestJson<IncidentResponse>(`/api/admin/incidents/${incidentId}/assign`, {
+    method: "PATCH",
+    token,
+    body: JSON.stringify({ assignedToUserId, note: note?.trim() || null }),
+  });
+  return normalizeIncident(response);
+}
+
+export function getPriorityAreas(token: string): Promise<PriorityArea[]> {
+  return requestJson<PriorityArea[]>("/api/admin/priority-areas", { token });
+}
+
+export async function bulkUpdateStatus(
+  incidentIds: string[],
+  status: ApiIncidentStatus,
+  note: string | undefined,
+  token: string,
+): Promise<Incident[]> {
+  const response = await requestJson<IncidentResponse[]>("/api/admin/incidents/bulk-status", {
+    method: "PATCH",
+    token,
+    body: JSON.stringify({ incidentIds, status, note: note?.trim() || null }),
+  });
+  return response.map(normalizeIncident);
+}
+
+export async function bulkAssign(
+  incidentIds: string[],
+  assignedToUserId: string,
+  note: string | undefined,
+  token: string,
+): Promise<Incident[]> {
+  const response = await requestJson<IncidentResponse[]>("/api/admin/incidents/bulk-assign", {
+    method: "PATCH",
+    token,
+    body: JSON.stringify({ incidentIds, assignedToUserId, note: note?.trim() || null }),
+  });
+  return response.map(normalizeIncident);
+}
+
+export function getAuditLogs(
+  token: string,
+  params?: { incidentId?: string; limit?: number },
+): Promise<AuditLogEntry[]> {
+  const searchParams = new URLSearchParams();
+  if (params?.incidentId) searchParams.set("incidentId", params.incidentId);
+  if (params?.limit) searchParams.set("limit", String(params.limit));
+  const query = searchParams.size > 0 ? `?${searchParams.toString()}` : "";
+  return requestJson<AuditLogEntry[]>(`/api/admin/audit-logs${query}`, { token });
+}
+
+export function getOutbox(token: string, limit = 30): Promise<NotificationOutboxEntry[]> {
+  return requestJson<NotificationOutboxEntry[]>(`/api/admin/outbox?limit=${limit}`, { token });
+}
+
+export async function exportIncidentsCsv(
+  token: string,
+  filters?: { status?: ApiIncidentStatus; district?: string; severity?: Severity; q?: string },
+): Promise<Blob> {
+  const searchParams = new URLSearchParams();
+  if (filters?.status) searchParams.set("status", filters.status);
+  if (filters?.district) searchParams.set("district", filters.district);
+  if (filters?.severity) searchParams.set("severity", filters.severity);
+  if (filters?.q?.trim()) searchParams.set("q", filters.q.trim());
+
+  const query = searchParams.size > 0 ? `?${searchParams.toString()}` : "";
+  const response = await fetch(`${getApiBaseUrl()}/api/admin/incidents/export${query}`, {
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+    cache: "no-store",
+  });
+  if (!response.ok) {
+    const message = await parseErrorMessage(response);
+    throw new ApiError(message, response.status);
+  }
+  return response.blob();
+}
+
+export function getMyGamification(token: string): Promise<MyGamification> {
+  return requestJson<MyGamification>("/api/gamification/me", { token });
+}
+
+export function getLeaderboard(limit = 10): Promise<LeaderboardResponse> {
+  return requestJson<LeaderboardResponse>(`/api/gamification/leaderboard?limit=${limit}`);
 }
 
 /**
@@ -678,22 +1160,114 @@ export function markNotificationRead(id: string, token: string): Promise<Notific
   });
 }
 
+export function markAllNotificationsRead(token: string): Promise<NotificationSummary> {
+  return requestJson<NotificationSummary>("/api/notifications/read-all", {
+    method: "PATCH",
+    token,
+  });
+}
+
+export type IncidentStreamHandlers = {
+  onIncidentChanged?: (incident: Incident) => void;
+  onIncidentDeleted?: (incidentId: string) => void;
+  onCommentCreated?: (payload: { incidentId?: string; commentId?: string; comment?: unknown }) => void;
+  onVoteUpdated?: (payload: { incidentId: string; votes: number; status?: ApiIncidentStatus }) => void;
+  onSlaAlert?: (payload: { incidentId?: string; title?: string; message?: string }) => void;
+  onNotificationCreated?: (payload: { userId?: string; title?: string; notification?: unknown }) => void;
+  onError?: (error: Event) => void;
+};
+
+export function subscribeIncidentStream(handlers: IncidentStreamHandlers): EventSource {
+  const source = new EventSource(`${getApiBaseUrl()}/api/realtime/incidents`);
+
+  source.addEventListener("incident.changed", (event) => {
+    try {
+      const payload = JSON.parse((event as MessageEvent<string>).data) as IncidentResponse;
+      handlers.onIncidentChanged?.(normalizeIncident(payload));
+    } catch {
+      // Ignore malformed SSE payload
+    }
+  });
+
+  source.addEventListener("incident.deleted", (event) => {
+    try {
+      const raw = (event as MessageEvent<string>).data;
+      const parsed = JSON.parse(raw) as string | { id?: string; incidentId?: string };
+      const id = typeof parsed === "string" ? parsed : parsed.incidentId ?? parsed.id;
+      if (id) {
+        handlers.onIncidentDeleted?.(id);
+      }
+    } catch {
+      // Ignore malformed SSE payload
+    }
+  });
+
+  source.addEventListener("comment.created", (event) => {
+    try {
+      const payload = JSON.parse((event as MessageEvent<string>).data) as {
+        incidentId?: string;
+        commentId?: string;
+        comment?: unknown;
+      };
+      handlers.onCommentCreated?.(payload);
+    } catch {
+      // Ignore malformed SSE payload
+    }
+  });
+
+  source.addEventListener("vote.updated", (event) => {
+    try {
+      const payload = JSON.parse((event as MessageEvent<string>).data) as {
+        incidentId: string;
+        votes: number;
+        status?: ApiIncidentStatus;
+      };
+      handlers.onVoteUpdated?.(payload);
+    } catch {
+      // Ignore malformed SSE payload
+    }
+  });
+
+  source.addEventListener("sla.alert", (event) => {
+    try {
+      const payload = JSON.parse((event as MessageEvent<string>).data) as {
+        incidentId?: string;
+        title?: string;
+        message?: string;
+      };
+      handlers.onSlaAlert?.(payload);
+    } catch {
+      // Ignore malformed SSE payload
+    }
+  });
+
+  source.addEventListener("notification.created", (event) => {
+    try {
+      const payload = JSON.parse((event as MessageEvent<string>).data) as {
+        userId?: string;
+        title?: string;
+      };
+      handlers.onNotificationCreated?.(payload);
+    } catch {
+      // Ignore malformed SSE payload
+    }
+  });
+
+  if (handlers.onError) {
+    source.onerror = handlers.onError;
+  }
+
+  return source;
+}
+
 export function subscribeIncidentEvents(
   onIncidentChanged: (incident: Incident) => void,
   onError?: (error: Event) => void,
 ): EventSource {
-  const source = new EventSource(`${getApiBaseUrl()}/api/realtime/incidents`);
-
-  source.addEventListener("incident.changed", (event) => {
-    const payload = JSON.parse((event as MessageEvent<string>).data) as IncidentResponse;
-    onIncidentChanged(normalizeIncident(payload));
+  return subscribeIncidentStream({
+    onIncidentChanged,
+    onError,
   });
-
-  if (onError) {
-    source.onerror = onError;
-  }
-
-  return source;
 }
 
 /**

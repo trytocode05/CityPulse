@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { Brand } from "@/components/brand";
 import { authHighlights } from "@/lib/site-data";
-import { login, loginWithSocial, readAuthSession, writeAuthSession } from "@/lib/api";
+import { forgotPassword, login, loginWithSocial, readAuthSession, resetPassword, writeAuthSession } from "@/lib/api";
 
 type LoginState = {
   email: string;
@@ -109,6 +109,14 @@ export default function LoginPage() {
     googleReady: false,
     facebookReady: false,
   });
+  const [forgotOpen, setForgotOpen] = useState(false);
+  const [forgotStep, setForgotStep] = useState<"request" | "reset">("request");
+  const [forgotEmail, setForgotEmail] = useState("");
+  const [resetToken, setResetToken] = useState("");
+  const [resetNewPassword, setResetNewPassword] = useState("");
+  const [forgotLoading, setForgotLoading] = useState(false);
+  const [forgotError, setForgotError] = useState<string | null>(null);
+  const [forgotMessage, setForgotMessage] = useState<string | null>(null);
   const socialConfigured = GOOGLE_CLIENT_ID.length > 0 || FACEBOOK_APP_ID.length > 0;
 
   useEffect(() => {
@@ -433,6 +441,21 @@ export default function LoginPage() {
 
               {state.error ? <p className="text-sm leading-6 text-[#ff9e92]">{state.error}</p> : null}
 
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setForgotOpen(true);
+                    setForgotEmail(state.email);
+                    setForgotError(null);
+                    setForgotMessage(null);
+                  }}
+                  className="text-xs font-medium text-primary hover:underline"
+                >
+                  Quên mật khẩu?
+                </button>
+              </div>
+
               <button
                 className="flex h-12 w-full items-center justify-center rounded-[18px] bg-linear-to-r from-primary to-primary-dim px-4 text-sm font-semibold text-[#05152f] shadow-[0_14px_36px_rgba(0,112,235,0.26)] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-70"
                 type="submit"
@@ -496,6 +519,152 @@ export default function LoginPage() {
           </div>
         </section>
       </div>
+
+      {forgotOpen ? (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-black/75 p-4 backdrop-blur-sm">
+          <div className="panel w-full max-w-md rounded-3xl p-6">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="headline text-xl font-bold text-white">Khôi phục mật khẩu</h3>
+                <p className="mt-1 text-xs text-text-secondary">
+                  {forgotStep === "request"
+                    ? "Nhập email đã đăng ký để nhận mã đặt lại mật khẩu."
+                    : "Nhập mã đặt lại và mật khẩu mới của bạn."}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setForgotOpen(false)}
+                className="rounded-lg border border-outline-variant/40 px-2.5 py-1 text-xs text-text-secondary hover:text-white"
+              >
+                Đóng
+              </button>
+            </div>
+
+            {forgotError ? (
+              <p className="mt-3 rounded-xl bg-[rgba(255,113,98,0.12)] px-3 py-2 text-xs text-tertiary">
+                {forgotError}
+              </p>
+            ) : null}
+            {forgotMessage ? (
+              <p className="mt-3 rounded-xl bg-[rgba(16,185,129,0.12)] px-3 py-2 text-xs text-success">
+                {forgotMessage}
+              </p>
+            ) : null}
+
+            {forgotStep === "request" ? (
+              <form
+                className="mt-4 space-y-3"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void (async () => {
+                    if (!forgotEmail.trim()) {
+                      setForgotError("Vui lòng nhập email.");
+                      return;
+                    }
+                    try {
+                      setForgotLoading(true);
+                      setForgotError(null);
+                      const response = await forgotPassword(forgotEmail.trim().toLowerCase());
+                      setForgotMessage(response.message);
+                      if (response.devResetToken) {
+                        setResetToken(response.devResetToken);
+                      }
+                      setForgotStep("reset");
+                    } catch (err) {
+                      setForgotError(err instanceof Error ? err.message : "Không thể gửi yêu cầu khôi phục.");
+                    } finally {
+                      setForgotLoading(false);
+                    }
+                  })();
+                }}
+              >
+                <input
+                  type="email"
+                  className="w-full rounded-xl border border-outline-variant/40 bg-surface-high px-3 py-2.5 text-sm text-white"
+                  placeholder="Email tài khoản"
+                  value={forgotEmail}
+                  onChange={(event) => setForgotEmail(event.target.value)}
+                />
+                <div className="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setForgotStep("reset")}
+                    className="text-xs text-primary hover:underline"
+                  >
+                    Đã có mã khôi phục
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={forgotLoading}
+                    className="rounded-xl bg-primary px-4 py-2 text-sm font-semibold text-[#04152d] disabled:opacity-60"
+                  >
+                    {forgotLoading ? "Đang gửi..." : "Gửi mã khôi phục"}
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <form
+                className="mt-4 space-y-3"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void (async () => {
+                    if (!resetToken.trim() || resetNewPassword.length < 8) {
+                      setForgotError("Vui lòng nhập mã khôi phục và mật khẩu mới ít nhất 8 ký tự.");
+                      return;
+                    }
+                    try {
+                      setForgotLoading(true);
+                      setForgotError(null);
+                      const response = await resetPassword({
+                        token: resetToken.trim(),
+                        newPassword: resetNewPassword,
+                      });
+                      setForgotMessage(response.message || "Đặt lại mật khẩu thành công. Bạn có thể đăng nhập ngay.");
+                      setResetToken("");
+                      setResetNewPassword("");
+                    } catch (err) {
+                      setForgotError(err instanceof Error ? err.message : "Không thể đặt lại mật khẩu.");
+                    } finally {
+                      setForgotLoading(false);
+                    }
+                  })();
+                }}
+              >
+                <input
+                  className="w-full rounded-xl border border-outline-variant/40 bg-surface-high px-3 py-2.5 text-sm text-white"
+                  placeholder="Mã đặt lại mật khẩu"
+                  value={resetToken}
+                  onChange={(event) => setResetToken(event.target.value)}
+                />
+                <input
+                  type="password"
+                  className="w-full rounded-xl border border-outline-variant/40 bg-surface-high px-3 py-2.5 text-sm text-white"
+                  placeholder="Mật khẩu mới (ít nhất 8 ký tự)"
+                  value={resetNewPassword}
+                  onChange={(event) => setResetNewPassword(event.target.value)}
+                />
+                <div className="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setForgotStep("request")}
+                    className="text-xs text-text-secondary hover:text-white"
+                  >
+                    Quay lại bước trước
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={forgotLoading}
+                    className="rounded-xl bg-primary px-4 py-2 text-sm font-semibold text-[#04152d] disabled:opacity-60"
+                  >
+                    {forgotLoading ? "Đang xử lý..." : "Đặt lại mật khẩu"}
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
+        </div>
+      ) : null}
     </main>
   );
 }

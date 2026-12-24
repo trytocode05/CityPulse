@@ -3,25 +3,32 @@
 import Link from "next/link";
 import { ChangeEvent, FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Brand } from "@/components/brand";
-import { IncidentMapSurface, type MapCoordinate } from "@/components/incident-map-surface";
+import { IncidentMapSurface, type MapCoordinate, type MapTileStyle } from "@/components/incident-map-surface";
 import { AnimatedHeading } from "@/components/landing/AnimatedHeading";
 import { FadeIn } from "@/components/landing/FadeIn";
+import { NotificationCenter } from "@/components/notification-center";
 import { StatusPill } from "@/components/status-pill";
 import {
   clearAuthSession,
   createIncidentComment,
+  getHeatmapPoints,
   getMediaUrl,
   getIncidentComments,
   getIncidents,
   readAuthSession,
+  reverseGeocode,
   setCommentReaction,
-  subscribeIncidentEvents,
+  subscribeIncidentStream,
   voteForIncident,
   type AuthSession,
   type Comment,
   type CommentReactionType,
+  type HeatmapPoint,
   type Incident,
+  type Severity,
+  type UiIncidentStatus,
 } from "@/lib/api";
+import { categoryLabels, formatCategoryLabel, roleLabels, severityLabels, statusLabels } from "@/lib/site-data";
 
 const HERO_VIDEO_URL =
   "https://d8j0ntlcm91z4.cloudfront.net/user_38xzZboKViGWJOttwIXH07lWA1P/hf_20260403_050628_c4e32401-fab4-4a27-b7a8-6e9291cd5959.mp4";
@@ -38,15 +45,8 @@ const signedInNavigation = [
   { label: "Báo cáo", href: "/report" },
   { label: "Báo cáo của tôi", href: "/my-reports" },
   { label: "Tổng quan", href: "/dashboard" },
+  { label: "Hồ sơ", href: "/profile" },
 ];
-
-const statusLabels = {
-  reported: "Mới báo cáo",
-  confirmed: "Đã xác nhận",
-  in_progress: "Đang xử lý",
-  resolved: "Đã xử lý",
-  rejected: "Từ chối",
-} as const;
 
 const sidebarReactionOptions: Array<{ type: CommentReactionType; icon: string; label: string }> = [
   { type: "LIKE", icon: "👍", label: "Thích" },
@@ -74,17 +74,6 @@ type UserLocationState = {
   city: string | null;
   label: string;
   error: string | null;
-};
-
-type ReverseGeocodeResponse = {
-  address?: {
-    city?: string;
-    town?: string;
-    village?: string;
-    municipality?: string;
-    county?: string;
-    state?: string;
-  };
 };
 
 const DEFAULT_LOCATION_STATE: UserLocationState = {
@@ -153,37 +142,13 @@ function getPositionFromBrowser(): Promise<GeolocationPosition> {
   });
 }
 
-function getCityFromReverseGeocode(payload: ReverseGeocodeResponse): string | null {
-  const address = payload.address;
-  if (!address) {
-    return null;
-  }
-
-  return address.city ?? address.town ?? address.village ?? address.municipality ?? address.county ?? address.state ?? null;
-}
-
 async function reverseGeocodeCity(coordinate: MapCoordinate): Promise<string | null> {
-  const params = new URLSearchParams({
-    format: "jsonv2",
-    lat: String(coordinate.latitude),
-    lon: String(coordinate.longitude),
-    zoom: "10",
-    addressdetails: "1",
-  });
-
-  const response = await fetch(`https://nominatim.openstreetmap.org/reverse?${params.toString()}`, {
-    headers: {
-      Accept: "application/json",
-      "Accept-Language": "vi",
-    },
-  });
-
-  if (!response.ok) {
+  try {
+    const result = await reverseGeocode(coordinate.latitude, coordinate.longitude);
+    return result.district?.trim() || result.displayName?.trim() || null;
+  } catch {
     return null;
   }
-
-  const payload = (await response.json()) as ReverseGeocodeResponse;
-  return getCityFromReverseGeocode(payload);
 }
 
 function getDistanceKm(origin: MapCoordinate, destination: MapCoordinate): number {
@@ -478,10 +443,10 @@ function IncidentPostSidebar({
           </div>
           <div className="mt-3 flex flex-wrap gap-2">
             <span className="rounded-full border border-white/10 bg-white/[0.05] px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.08em] text-white/72">
-              {incident.category}
+              {formatCategoryLabel(incident.category)}
             </span>
             <span className="rounded-full border border-white/10 bg-white/[0.05] px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.08em] text-white/72">
-              {incident.severity}
+              {severityLabels[incident.severity]}
             </span>
             {isNearestSuggestion ? (
               <span className="rounded-full border border-[rgba(133,173,255,0.35)] bg-[rgba(133,173,255,0.14)] px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.08em] text-[#cde1ff]">
@@ -576,7 +541,7 @@ function IncidentPostSidebar({
             rows={3}
             value={commentBody}
             onChange={(event) => setCommentBody(event.target.value)}
-            placeholder="Viết bình luận như một bài đăng Facebook..."
+            placeholder="Viết bình luận chia sẻ tình hình thực tế..."
             className="w-full rounded-[20px] border border-white/10 bg-[#0b1016] px-4 py-3 text-sm leading-6 text-white outline-none transition focus:border-primary/60"
           />
           <div className="flex flex-wrap gap-2">
@@ -618,7 +583,7 @@ function IncidentPostSidebar({
               href={`/incidents/${incident.id}`}
               className="rounded-full border border-primary/25 bg-[rgba(133,173,255,0.08)] px-4 py-2 text-xs font-semibold text-[#cde1ff]"
             >
-              Mở trang reply đầy đủ
+              Mở trang phản hồi đầy đủ
             </Link>
           </div>
           <div className="flex items-center justify-between gap-3">
@@ -718,6 +683,18 @@ function IncidentPostSidebar({
 function SignedInHome({
   session,
   incidents,
+  allIncidentsCount,
+  heatmapPoints,
+  showHeatmap,
+  onToggleHeatmap,
+  tileStyle,
+  onTileStyleChange,
+  statusFilter,
+  onStatusFilterChange,
+  categoryFilter,
+  onCategoryFilterChange,
+  severityFilter,
+  onSeverityFilterChange,
   error,
   location = DEFAULT_LOCATION_STATE,
   selectedIncidentId,
@@ -728,6 +705,18 @@ function SignedInHome({
 }: {
   session: AuthSession;
   incidents: Incident[];
+  allIncidentsCount: number;
+  heatmapPoints: HeatmapPoint[];
+  showHeatmap: boolean;
+  onToggleHeatmap: () => void;
+  tileStyle: MapTileStyle;
+  onTileStyleChange: (style: MapTileStyle) => void;
+  statusFilter: "ALL" | UiIncidentStatus;
+  onStatusFilterChange: (status: "ALL" | UiIncidentStatus) => void;
+  categoryFilter: string;
+  onCategoryFilterChange: (category: string) => void;
+  severityFilter: "ALL" | Severity;
+  onSeverityFilterChange: (severity: "ALL" | Severity) => void;
   error: string | null;
   location: UserLocationState;
   selectedIncidentId: string | null;
@@ -783,6 +772,7 @@ function SignedInHome({
           </nav>
 
           <div className="flex items-center gap-3">
+            <NotificationCenter />
             <Link
               href="/report"
               className="rounded-full bg-primary px-4 py-2 text-sm font-semibold text-[#04152d] transition hover:brightness-110"
@@ -792,19 +782,42 @@ function SignedInHome({
             <button
               type="button"
               onClick={handleSignOut}
-              className="rounded-full border border-white/12 bg-white/[0.03] px-4 py-2 text-sm text-white/82 transition hover:border-white/25"
+              className="hidden rounded-full border border-white/12 bg-white/[0.03] px-4 py-2 text-sm text-white/82 transition hover:border-white/25 sm:inline-flex"
             >
               Đăng xuất
             </button>
-            <div className="hidden text-right sm:block">
-              <p className="text-sm font-semibold text-white">{session.fullName}</p>
-              <p className="text-[11px] uppercase tracking-[0.08em] text-white/55">{session.role}</p>
-            </div>
-            <div className="flex h-11 w-11 items-center justify-center rounded-full border border-white/15 bg-white/[0.04] text-sm font-semibold text-white">
-              {getInitials(session.fullName)}
-            </div>
+            <Link href="/profile" className="flex items-center gap-2.5" title="Hồ sơ cá nhân">
+              <div className="hidden text-right sm:block">
+                <p className="text-sm font-semibold text-white">{session.fullName}</p>
+                <p className="text-[11px] uppercase tracking-[0.08em] text-white/55">
+                  {roleLabels[session.role] ?? session.role}
+                </p>
+              </div>
+              <div className="flex h-11 w-11 items-center justify-center rounded-full border border-white/15 bg-white/[0.04] text-sm font-semibold text-white transition hover:border-primary/60">
+                {getInitials(session.fullName)}
+              </div>
+            </Link>
           </div>
         </div>
+        <nav className="flex gap-2 overflow-x-auto border-t border-white/10 px-5 py-2 md:hidden">
+          {signedInNavigation.map((item) => (
+            <Link
+              key={item.href}
+              href={item.href}
+              className="shrink-0 rounded-full border border-white/15 px-3 py-1 text-xs font-medium text-white/78"
+            >
+              {item.label}
+            </Link>
+          ))}
+          {(session.role === "ADMIN" || session.role === "MODERATOR" || session.role === "OFFICIAL") && (
+            <Link
+              href="/admin"
+              className="shrink-0 rounded-full border border-primary/40 bg-primary/15 px-3 py-1 text-xs font-semibold text-primary"
+            >
+              Vận hành
+            </Link>
+          )}
+        </nav>
       </header>
 
       <div className="mx-auto max-w-[1600px] px-5 py-5 lg:px-8">
@@ -846,6 +859,83 @@ function SignedInHome({
           </div>
         </section>
 
+        <section className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-[24px] border border-white/10 bg-white/[0.03] px-4 py-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <select
+              aria-label="Lọc theo trạng thái"
+              value={statusFilter}
+              onChange={(event) => onStatusFilterChange(event.target.value as "ALL" | UiIncidentStatus)}
+              className="rounded-xl border border-white/12 bg-[#0b1016] px-3 py-2 text-xs font-medium text-white outline-none focus:border-primary/60"
+            >
+              <option value="ALL">Tất cả trạng thái</option>
+              {(Object.keys(statusLabels) as UiIncidentStatus[]).map((status) => (
+                <option key={status} value={status}>
+                  {statusLabels[status]}
+                </option>
+              ))}
+            </select>
+
+            <select
+              aria-label="Lọc theo nhóm sự cố"
+              value={categoryFilter}
+              onChange={(event) => onCategoryFilterChange(event.target.value)}
+              className="rounded-xl border border-white/12 bg-[#0b1016] px-3 py-2 text-xs font-medium text-white outline-none focus:border-primary/60"
+            >
+              <option value="ALL">Tất cả loại sự cố</option>
+              {Object.entries(categoryLabels).map(([key, label]) => (
+                <option key={key} value={key}>
+                  {label}
+                </option>
+              ))}
+            </select>
+
+            <select
+              aria-label="Lọc theo mức độ"
+              value={severityFilter}
+              onChange={(event) => onSeverityFilterChange(event.target.value as "ALL" | Severity)}
+              className="rounded-xl border border-white/12 bg-[#0b1016] px-3 py-2 text-xs font-medium text-white outline-none focus:border-primary/60"
+            >
+              <option value="ALL">Tất cả mức độ</option>
+              {(Object.keys(severityLabels) as Severity[]).map((severity) => (
+                <option key={severity} value={severity}>
+                  {severityLabels[severity]}
+                </option>
+              ))}
+            </select>
+
+            {(statusFilter !== "ALL" || categoryFilter !== "ALL" || severityFilter !== "ALL") && (
+              <button
+                type="button"
+                onClick={() => {
+                  onStatusFilterChange("ALL");
+                  onCategoryFilterChange("ALL");
+                  onSeverityFilterChange("ALL");
+                }}
+                className="rounded-xl border border-white/12 px-3 py-2 text-xs text-white/70 hover:text-white"
+              >
+                Xóa bộ lọc
+              </button>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="text-xs text-white/55">
+              Hiển thị {incidents.length} / {allIncidentsCount} sự cố
+            </span>
+            <button
+              type="button"
+              onClick={onToggleHeatmap}
+              className={`rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+                showHeatmap
+                  ? "border-tertiary/60 bg-[rgba(255,113,98,0.18)] text-[#ffd7d1]"
+                  : "border-white/12 bg-[#0b1016] text-white/80 hover:border-primary/60"
+              }`}
+            >
+              {showHeatmap ? "Ẩn bản đồ nhiệt" : "Hiện bản đồ nhiệt"}
+            </button>
+          </div>
+        </section>
+
         {error ? (
           <div className="mt-4 rounded-2xl border border-[#ff5f57]/35 bg-[#ff5f57]/10 px-4 py-3 text-sm text-white">
             {error}
@@ -856,6 +946,10 @@ function SignedInHome({
           <section>
             <IncidentMapSurface
               incidents={incidents}
+              heatmapPoints={heatmapPoints}
+              showHeatmap={showHeatmap}
+              tileStyle={tileStyle}
+              onTileStyleChange={onTileStyleChange}
               center={location.coordinate}
               userLocation={location.coordinate}
               cityLabel={locationLabel}
@@ -890,6 +984,12 @@ export default function HomePage() {
     selectionMode: "idle",
     location: DEFAULT_LOCATION_STATE,
   });
+  const [heatmapPoints, setHeatmapPoints] = useState<HeatmapPoint[]>([]);
+  const [showHeatmap, setShowHeatmap] = useState(false);
+  const [tileStyle, setTileStyle] = useState<MapTileStyle>("osm");
+  const [statusFilter, setStatusFilter] = useState<"ALL" | UiIncidentStatus>("ALL");
+  const [categoryFilter, setCategoryFilter] = useState("ALL");
+  const [severityFilter, setSeverityFilter] = useState<"ALL" | Severity>("ALL");
 
   const requestUserLocation = useCallback(async (): Promise<void> => {
     if (typeof navigator === "undefined" || !navigator.geolocation) {
@@ -982,11 +1082,15 @@ export default function HomePage() {
 
     async function loadIncidents(): Promise<void> {
       try {
-        const response = await getIncidents();
+        const [response, heatmap] = await Promise.all([
+          getIncidents(),
+          getHeatmapPoints().catch(() => [] as HeatmapPoint[]),
+        ]);
         if (!active) {
           return;
         }
 
+        setHeatmapPoints(heatmap);
         setState((current) => ({
           ...current,
           incidents: response,
@@ -1008,19 +1112,58 @@ export default function HomePage() {
     }
 
     void loadIncidents();
-    const stream = subscribeIncidentEvents((incident) => {
-      if (!active) {
-        return;
-      }
-      setState((current) => {
-        const exists = current.incidents.some((item) => item.id === incident.id);
-        return {
+    const stream = subscribeIncidentStream({
+      onIncidentChanged: (incident) => {
+        if (!active) {
+          return;
+        }
+        setState((current) => {
+          const exists = current.incidents.some((item) => item.id === incident.id);
+          return {
+            ...current,
+            incidents: exists
+              ? current.incidents.map((item) => (item.id === incident.id ? incident : item))
+              : [incident, ...current.incidents],
+          };
+        });
+      },
+      onIncidentDeleted: (deletedId) => {
+        if (!active) {
+          return;
+        }
+        setState((current) => ({
           ...current,
-          incidents: exists
-            ? current.incidents.map((item) => (item.id === incident.id ? incident : item))
-            : [incident, ...current.incidents],
-        };
-      });
+          incidents: current.incidents.filter((item) => item.id !== deletedId),
+        }));
+      },
+      onVoteUpdated: (payload) => {
+        if (!active) {
+          return;
+        }
+        setState((current) => ({
+          ...current,
+          incidents: current.incidents.map((item) =>
+            item.id === payload.incidentId
+              ? {
+                  ...item,
+                  votes: payload.votes,
+                  status: payload.status ? (payload.status.toLowerCase() as UiIncidentStatus) : item.status,
+                }
+              : item,
+          ),
+        }));
+      },
+      onCommentCreated: (payload) => {
+        if (!active || !payload.incidentId) {
+          return;
+        }
+        setState((current) => ({
+          ...current,
+          incidents: current.incidents.map((item) =>
+            item.id === payload.incidentId ? { ...item, comments: item.comments + 1 } : item,
+          ),
+        }));
+      },
     });
 
     return () => {
@@ -1075,22 +1218,35 @@ export default function HomePage() {
   }, [state.incidents, state.selectedIncidentId]);
 
   const sortedIncidents = useMemo(() => {
-    return [...state.incidents].sort((left, right) => {
-      const severityRank = {
-        CRITICAL: 4,
-        HIGH: 3,
-        MEDIUM: 2,
-        LOW: 1,
-      } as const;
+    return [...state.incidents]
+      .filter((incident) => {
+        if (statusFilter !== "ALL" && incident.status !== statusFilter) {
+          return false;
+        }
+        if (categoryFilter !== "ALL" && incident.category !== categoryFilter) {
+          return false;
+        }
+        if (severityFilter !== "ALL" && incident.severity !== severityFilter) {
+          return false;
+        }
+        return true;
+      })
+      .sort((left, right) => {
+        const severityRank = {
+          CRITICAL: 4,
+          HIGH: 3,
+          MEDIUM: 2,
+          LOW: 1,
+        } as const;
 
-      const rankDifference = severityRank[right.severity] - severityRank[left.severity];
-      if (rankDifference !== 0) {
-        return rankDifference;
-      }
+        const rankDifference = severityRank[right.severity] - severityRank[left.severity];
+        if (rankDifference !== 0) {
+          return rankDifference;
+        }
 
-      return right.votes - left.votes;
-    });
-  }, [state.incidents]);
+        return right.votes - left.votes;
+      });
+  }, [categoryFilter, severityFilter, state.incidents, statusFilter]);
 
   if (!state.ready) {
     return <main className="min-h-screen bg-black" />;
@@ -1104,6 +1260,18 @@ export default function HomePage() {
     <SignedInHome
       session={state.session}
       incidents={sortedIncidents}
+      allIncidentsCount={state.incidents.length}
+      heatmapPoints={heatmapPoints}
+      showHeatmap={showHeatmap}
+      onToggleHeatmap={() => setShowHeatmap((current) => !current)}
+      tileStyle={tileStyle}
+      onTileStyleChange={setTileStyle}
+      statusFilter={statusFilter}
+      onStatusFilterChange={setStatusFilter}
+      categoryFilter={categoryFilter}
+      onCategoryFilterChange={setCategoryFilter}
+      severityFilter={severityFilter}
+      onSeverityFilterChange={setSeverityFilter}
       error={state.error}
       location={state.location}
       selectedIncidentId={state.selectedIncidentId}
@@ -1130,7 +1298,7 @@ export default function HomePage() {
           } catch (voteError) {
             setState((current) => ({
               ...current,
-              error: voteError instanceof Error ? voteError.message : "Khong the ghi nhan luot quan tam.",
+              error: voteError instanceof Error ? voteError.message : "Không thể ghi nhận lượt quan tâm.",
             }));
           }
         })();

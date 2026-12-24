@@ -70,6 +70,24 @@ export function AdminShell({
               <SessionMenu />
             </div>
           </div>
+          <nav className="flex gap-2 overflow-x-auto border-t border-outline-variant/20 px-5 py-2 lg:hidden">
+            {[...adminNav, ...primaryNav.filter((p) => !adminNav.some((a) => a.href === p.href))].map((item) => {
+              const active = activeHref === item.href;
+              return (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  className={
+                    active
+                      ? "shrink-0 rounded-full bg-primary/20 px-3 py-1.5 text-xs font-bold text-primary"
+                      : "shrink-0 rounded-full border border-outline-variant/30 px-3 py-1.5 text-xs font-medium text-text-secondary"
+                  }
+                >
+                  {item.label}
+                </Link>
+              );
+            })}
+          </nav>
         </header>
 
         <main className="mx-auto flex max-w-6xl flex-col gap-8 px-5 py-8 lg:px-8">
