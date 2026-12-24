@@ -1,12 +1,19 @@
 "use client";
 
-import Link from "next/link";
 import Image from "next/image";
-import { useRouter } from "next/navigation";
-import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
+import { FormEvent, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { Brand } from "@/components/brand";
+import {
+  forgotPassword,
+  login,
+  loginWithSocial,
+  readAuthSession,
+  resetPassword,
+  writeAuthSession,
+} from "@/lib/api";
 import { authHighlights } from "@/lib/site-data";
-import { forgotPassword, login, loginWithSocial, readAuthSession, resetPassword, writeAuthSession } from "@/lib/api";
 
 type LoginState = {
   email: string;
@@ -63,6 +70,33 @@ declare global {
 const GOOGLE_CLIENT_ID = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID?.trim() ?? "";
 const FACEBOOK_APP_ID = process.env.NEXT_PUBLIC_FACEBOOK_APP_ID?.trim() ?? "";
 
+function resolveSafeNextPath(rawNext: string | null): string {
+  if (!rawNext) {
+    return "/";
+  }
+  const trimmed = rawNext.trim();
+  if (
+    !trimmed.startsWith("/") ||
+    trimmed.startsWith("//") ||
+    /[\u0000-\u001f\u007f\\]/.test(trimmed)
+  ) {
+    return "/";
+  }
+  try {
+    const parsed = new URL(trimmed, "https://citypulse.local");
+    if (
+      parsed.origin !== "https://citypulse.local" ||
+      !parsed.pathname.startsWith("/") ||
+      parsed.pathname.startsWith("//")
+    ) {
+      return "/";
+    }
+    return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+  } catch {
+    return "/";
+  }
+}
+
 function loadExternalScript(id: string, src: string): Promise<void> {
   return new Promise((resolve, reject) => {
     const existing = document.getElementById(id) as HTMLScriptElement | null;
@@ -95,9 +129,12 @@ function loadExternalScript(id: string, src: string): Promise<void> {
   });
 }
 
-export default function LoginPage() {
+function LoginPageContent() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const safeNextPath = resolveSafeNextPath(searchParams.get("next"));
   const googleClientRef = useRef<GoogleTokenClient | null>(null);
+
   const [state, setState] = useState<LoginState>({
     email: "",
     password: "",
@@ -120,10 +157,11 @@ export default function LoginPage() {
   const socialConfigured = GOOGLE_CLIENT_ID.length > 0 || FACEBOOK_APP_ID.length > 0;
 
   useEffect(() => {
-    if (readAuthSession()) {
-      router.replace("/");
+    const existing = readAuthSession();
+    if (existing?.token) {
+      router.replace(safeNextPath);
     }
-  }, [router]);
+  }, [router, safeNextPath]);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
@@ -139,6 +177,14 @@ export default function LoginPage() {
       return;
     }
 
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      setState((current) => ({
+        ...current,
+        error: "Địa chỉ email không đúng định dạng.",
+      }));
+      return;
+    }
+
     try {
       setState((current) => ({
         ...current,
@@ -147,61 +193,59 @@ export default function LoginPage() {
       }));
       const session = await login({ email, password });
       writeAuthSession(session);
-      router.push("/");
+      router.replace(safeNextPath);
       router.refresh();
     } catch (error) {
       setState((current) => ({
         ...current,
         loading: false,
-        error: error instanceof Error ? error.message : "Không thể đăng nhập lúc này.",
+        error: error instanceof Error ? error.message : "Email hoặc mật khẩu không chính xác.",
       }));
       return;
     }
-
-    setState((current) => ({
-      ...current,
-      loading: false,
-    }));
   }
 
-  const handleSocialLogin = useCallback(async (provider: SocialProvider, accessToken: string): Promise<void> => {
-    try {
-      setState((current) => ({
-        ...current,
-        error: null,
-        loading: true,
-      }));
-      setSocial((current) => ({
-        ...current,
-        activeProvider: provider,
-      }));
+  const handleSocialLogin = useCallback(
+    async (provider: SocialProvider, accessToken: string): Promise<void> => {
+      try {
+        setState((current) => ({
+          ...current,
+          error: null,
+          loading: true,
+        }));
+        setSocial((current) => ({
+          ...current,
+          activeProvider: provider,
+        }));
 
-      const session = await loginWithSocial({ provider, accessToken });
-      writeAuthSession(session);
-      router.push("/");
-      router.refresh();
-    } catch (error) {
+        const session = await loginWithSocial({ provider, accessToken });
+        writeAuthSession(session);
+        router.replace(safeNextPath);
+        router.refresh();
+      } catch (error) {
+        setState((current) => ({
+          ...current,
+          error: error instanceof Error ? error.message : "Không thể đăng nhập bằng tài khoản mạng xã hội.",
+          loading: false,
+        }));
+        setSocial((current) => ({
+          ...current,
+          activeProvider: null,
+        }));
+        return;
+      }
+
       setState((current) => ({
         ...current,
-        error: error instanceof Error ? error.message : "Không thể đăng nhập bằng tài khoản mạng xã hội.",
         loading: false,
       }));
       setSocial((current) => ({
         ...current,
         activeProvider: null,
       }));
-      return;
-    }
-
-    setState((current) => ({
-      ...current,
-      loading: false,
-    }));
-    setSocial((current) => ({
-      ...current,
-      activeProvider: null,
-    }));
-  }, [router]);
+    },
+    [router, safeNextPath],
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -323,231 +367,294 @@ export default function LoginPage() {
   }
 
   return (
-    <main className="city-grid-bg min-h-screen">
-      <div className="mx-auto grid min-h-screen max-w-[1480px] gap-6 px-4 py-4 lg:grid-cols-[minmax(0,1.12fr)_460px] lg:px-8 lg:py-8">
-        <section className="relative overflow-hidden rounded-[34px] border border-white/10 bg-[radial-gradient(circle_at_top_left,rgba(254,203,0,0.12),transparent_28%),radial-gradient(circle_at_80%_15%,rgba(133,173,255,0.14),transparent_26%),linear-gradient(180deg,rgba(8,13,22,0.92),rgba(5,9,15,0.98))] p-6 shadow-[0_28px_90px_rgba(0,0,0,0.36)] md:p-8 lg:p-10">
-          <header className="flex items-center justify-between gap-4">
-            <Brand />
-            <Link
-              href="/"
-              className="rounded-full border border-white/12 bg-white/[0.05] px-4 py-2 text-sm font-medium text-white/78 transition hover:border-white/22 hover:text-white"
-            >
-              Xem bản đồ công khai
-            </Link>
-          </header>
+    <main className="city-grid-bg min-h-screen overflow-x-clip bg-[#06090f] text-slate-50">
+      <div className="mx-auto grid min-h-screen max-w-[1440px] gap-6 px-4 py-5 sm:px-6 lg:grid-cols-[minmax(0,1.12fr)_460px] lg:px-8 lg:py-8">
+        <section className="relative flex flex-col justify-between overflow-hidden rounded-3xl border border-white/[0.09] bg-[#0d131d] p-6 shadow-[0_28px_90px_rgba(0,0,0,0.45)] sm:p-8 lg:p-10">
+          <div>
+            <header className="flex flex-wrap items-center justify-between gap-4">
+              <Brand />
+              <Link
+                href="/"
+                className="rounded-xl border border-white/[0.1] bg-[#151e2c] px-4 py-2 text-sm font-semibold text-slate-200 transition hover:border-primary/50 hover:text-white"
+              >
+                Xem bản đồ công khai
+              </Link>
+            </header>
 
-          <div className="mt-16 max-w-3xl">
-            <p className="eyebrow text-primary/82">Trung tâm truy cập</p>
-            <h1 className="mt-5 text-4xl font-extrabold leading-tight text-white md:text-5xl lg:text-[3.5rem]">
-              Đăng nhập để theo dõi và điều phối sự cố đô thị theo thời gian thực.
-            </h1>
-            <p className="mt-5 max-w-2xl text-base leading-8 text-white/68 md:text-lg">
-              Một nơi đủ rõ ràng cho người dân gửi báo cáo, đủ tin cậy để đội vận hành theo dõi,
-              xác minh và khép lại từng sự cố với tiến độ minh bạch.
-            </p>
-          </div>
-
-          <div className="mt-10 grid gap-4 md:grid-cols-3">
-            {[
-              ["Một bản đồ chung", "Sự cố được nhìn trên cùng một bề mặt, giúp ưu tiên chính xác hơn theo khu vực và mức độ."],
-              ["AI hỗ trợ", "Hình ảnh hiện trường có thể gợi ý loại sự cố và mức độ ưu tiên ngay từ lúc tạo báo cáo."],
-              ["Dòng xử lý rõ ràng", "Mỗi cập nhật, xác nhận và phản hồi đều nằm trên cùng một luồng để người dùng dễ theo dõi."],
-            ].map(([title, body]) => (
-              <article key={title} className="panel-soft rounded-[22px] p-5">
-                <p className="text-sm font-semibold text-white">{title}</p>
-                <p className="mt-3 text-sm leading-6 text-white/62">{body}</p>
-              </article>
-            ))}
-          </div>
-
-          <div className="mt-10 grid gap-3 md:grid-cols-3">
-            {authHighlights.map((item, index) => (
-              <div key={item} className="rounded-[20px] border border-white/8 bg-black/18 px-4 py-4">
-                <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-primary/75">
-                  Điểm nhấn {index + 1}
-                </p>
-                <p className="mt-3 text-sm leading-6 text-white/67">{item}</p>
+            <div className="mt-12 max-w-3xl lg:mt-16">
+              <div className="inline-flex items-center gap-2 rounded-full border border-primary/25 bg-primary/10 px-3 py-1 text-[11px] font-bold uppercase tracking-[0.2em] text-primary">
+                <span className="h-1.5 w-1.5 rounded-full bg-primary" aria-hidden="true" />
+                Trung tâm truy cập công dân &amp; điều phối
               </div>
-            ))}
+              <h1 className="mt-5 text-3xl font-extrabold leading-tight tracking-tight text-white sm:text-4xl lg:text-[3.25rem]">
+                Đăng nhập để theo dõi và điều phối sự cố đô thị theo thời gian thực.
+              </h1>
+              <p className="mt-4 max-w-2xl text-base leading-7 text-text-secondary sm:text-lg sm:leading-8">
+                Một không gian trực quan cho người dân gửi phản ánh, theo dõi khu vực quan tâm và cho đội vận hành xử lý đúng cam kết SLA.
+              </p>
+            </div>
+          </div>
+
+          <div className="mt-10 space-y-4">
+            <div className="grid gap-4 md:grid-cols-3">
+              {[
+                [
+                  "Bản đồ đô thị trực tiếp",
+                  "Theo dõi các sự cố đang mở, tuyến đường chỉ dẫn đến hiện trường và điểm nóng theo quận/huyện.",
+                ],
+                [
+                  "AI hỗ trợ nhận diện",
+                  "Tải ảnh hiện trường để AI tự động đề xuất phân loại sự cố, mức độ ưu tiên và khung đối tượng.",
+                ],
+                [
+                  "Cảnh báo theo khu vực",
+                  "Lưu khu vực quan tâm để nhận thông báo tức thì khi phát sinh sự cố mới hoặc hoàn tất khắc phục.",
+                ],
+              ].map(([title, body]) => (
+                <article
+                  key={title}
+                  className="rounded-2xl border border-white/[0.08] bg-[#151e2c]/80 p-5"
+                >
+                  <p className="text-sm font-bold text-white">{title}</p>
+                  <p className="mt-2 text-sm leading-6 text-text-secondary">{body}</p>
+                </article>
+              ))}
+            </div>
+
+            <div className="grid gap-3 md:grid-cols-3">
+              {authHighlights.map((item, index) => (
+                <div
+                  key={item}
+                  className="rounded-2xl border border-white/[0.07] bg-[#0a0f18] px-4 py-3.5"
+                >
+                  <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-primary">
+                    Tính năng {index + 1}
+                  </p>
+                  <p className="mt-2 text-xs leading-5 text-text-secondary">{item}</p>
+                </div>
+              ))}
+            </div>
           </div>
         </section>
 
         <section className="flex items-center justify-center">
-          <div className="w-full rounded-[34px] border border-white/10 bg-[linear-gradient(180deg,rgba(10,15,24,0.94),rgba(5,8,13,0.98))] p-6 shadow-[0_24px_90px_rgba(0,0,0,0.42)] md:p-8">
+          <div className="w-full rounded-3xl border border-white/[0.09] bg-[#0d131d] p-6 shadow-[0_24px_80px_rgba(0,0,0,0.5)] sm:p-8">
             <div className="flex items-start justify-between gap-4">
               <div>
-                <p className="eyebrow text-white/42">Chào mừng trở lại</p>
-                <h2 className="mt-3 text-3xl font-bold text-white">Đăng nhập</h2>
-                <p className="mt-2 text-sm leading-6 text-white/60">
-                  Chọn cách đăng nhập phù hợp với tài khoản của bạn.
+                <p className="text-xs font-bold uppercase tracking-[0.2em] text-text-secondary">
+                  Chào mừng trở lại
+                </p>
+                <h2 className="mt-2 text-3xl font-extrabold tracking-tight text-white">Đăng nhập</h2>
+                <p className="mt-2 text-sm leading-6 text-text-secondary">
+                  Xác thực phiên làm việc để báo cáo, theo dõi hoặc điều phối sự cố.
                 </p>
               </div>
-              <div className="rounded-full border border-primary/20 bg-primary/10 px-3 py-1 text-xs font-semibold text-primary">
-                Phiên JWT
-              </div>
+              <span className="shrink-0 rounded-full border border-primary/25 bg-primary/10 px-3 py-1 text-xs font-bold text-primary">
+                Bảo mật JWT
+              </span>
             </div>
 
-            <div className="mt-6 grid grid-cols-3 gap-3 rounded-[22px] border border-white/8 bg-white/[0.03] p-3">
+            {safeNextPath !== "/" ? (
+              <div className="mt-4 rounded-2xl border border-primary/25 bg-primary/10 px-4 py-3 text-xs leading-5 text-slate-200">
+                Sau khi đăng nhập, bạn sẽ được chuyển tiếp tới:{" "}
+                <span className="font-bold text-primary">{safeNextPath}</span>
+              </div>
+            ) : null}
+
+            <div className="mt-6 grid grid-cols-3 gap-2.5 rounded-2xl border border-white/[0.08] bg-[#151e2c]/70 p-2.5">
               {[
-                ["24/7", "Theo dõi"],
-                ["AI", "Hỗ trợ"],
-                ["Trực tiếp", "Cập nhật"],
+                ["24/7", "Giám sát"],
+                ["AI", "Nhận diện"],
+                ["SLA", "Minh bạch"],
               ].map(([value, label]) => (
-                <div key={label} className="rounded-2xl bg-black/22 px-3 py-3 text-center">
-                  <p className="text-lg font-semibold text-white">{value}</p>
-                  <p className="mt-1 text-[11px] font-medium uppercase tracking-[0.08em] text-white/42">{label}</p>
+                <div key={label} className="rounded-xl bg-[#0a0f18] px-2.5 py-2.5 text-center">
+                  <p className="text-base font-extrabold text-white">{value}</p>
+                  <p className="mt-0.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-text-secondary">
+                    {label}
+                  </p>
                 </div>
               ))}
             </div>
 
-            <form className="space-y-4" onSubmit={handleSubmit}>
-              <div className="mt-6 flex items-center gap-3">
-                <div className="h-px flex-1 bg-white/10" />
-                <span className="text-xs font-semibold uppercase tracking-[0.08em] text-white/36">Tài khoản sẵn có</span>
-                <div className="h-px flex-1 bg-white/10" />
-              </div>
-
-              <label className="grid gap-2">
-                <span className="text-sm font-medium text-white/80">Email công việc</span>
+            <form className="mt-6 space-y-4" onSubmit={handleSubmit} noValidate>
+              <div>
+                <label htmlFor="login-email" className="block text-sm font-semibold text-slate-200">
+                  Email tài khoản
+                </label>
                 <input
-                  className="h-12 rounded-[18px] border border-white/10 bg-white/[0.04] px-4 text-white outline-none transition placeholder:text-white/28 focus:border-primary/55"
-                  placeholder="name@citypulse.vn"
+                  id="login-email"
+                  name="email"
                   type="email"
+                  autoComplete="email"
+                  required
+                  className="mt-2 h-12 w-full rounded-xl border border-white/[0.1] bg-[#151e2c] px-4 text-sm text-white outline-none transition placeholder:text-slate-500 focus:border-primary/70"
+                  placeholder="name@citypulse.local"
                   value={state.email}
                   onChange={(event) =>
                     setState((current) => ({
                       ...current,
                       email: event.target.value,
+                      error: null,
                     }))
                   }
                 />
-              </label>
+              </div>
 
-              <label className="grid gap-2">
-                <span className="text-sm font-medium text-white/80">Mật khẩu</span>
+              <div>
+                <div className="flex items-center justify-between gap-2">
+                  <label htmlFor="login-password" className="block text-sm font-semibold text-slate-200">
+                    Mật khẩu
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setForgotOpen(true);
+                      setForgotEmail(state.email);
+                      setForgotError(null);
+                      setForgotMessage(null);
+                    }}
+                    className="text-xs font-semibold text-primary transition hover:underline"
+                  >
+                    Quên mật khẩu?
+                  </button>
+                </div>
                 <input
+                  id="login-password"
+                  name="password"
                   type="password"
-                  className="h-12 rounded-[18px] border border-white/10 bg-white/[0.04] px-4 text-white outline-none transition placeholder:text-white/28 focus:border-primary/55"
-                  placeholder="Nhập mật khẩu"
+                  autoComplete="current-password"
+                  required
+                  className="mt-2 h-12 w-full rounded-xl border border-white/[0.1] bg-[#151e2c] px-4 text-sm text-white outline-none transition placeholder:text-slate-500 focus:border-primary/70"
+                  placeholder="Nhập mật khẩu của bạn"
                   value={state.password}
                   onChange={(event) =>
                     setState((current) => ({
                       ...current,
                       password: event.target.value,
+                      error: null,
                     }))
                   }
                 />
-              </label>
-
-              {state.error ? <p className="text-sm leading-6 text-[#ff9e92]">{state.error}</p> : null}
-
-              <div className="flex justify-end">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setForgotOpen(true);
-                    setForgotEmail(state.email);
-                    setForgotError(null);
-                    setForgotMessage(null);
-                  }}
-                  className="text-xs font-medium text-primary hover:underline"
-                >
-                  Quên mật khẩu?
-                </button>
               </div>
 
+              {state.error ? (
+                <div
+                  role="alert"
+                  className="rounded-xl border border-rose-500/35 bg-rose-500/12 px-4 py-3 text-sm font-medium text-rose-200"
+                >
+                  {state.error}
+                </div>
+              ) : null}
+
               <button
-                className="flex h-12 w-full items-center justify-center rounded-[18px] bg-linear-to-r from-primary to-primary-dim px-4 text-sm font-semibold text-[#05152f] shadow-[0_14px_36px_rgba(0,112,235,0.26)] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-70"
+                className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-primary px-4 text-sm font-bold text-[#06090f] shadow-[0_12px_32px_rgba(133,173,255,0.22)] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-70"
                 type="submit"
                 disabled={state.loading || social.activeProvider !== null}
               >
-                {state.loading && social.activeProvider === null ? "Đang đăng nhập..." : "Đăng nhập bằng email"}
+                {state.loading && social.activeProvider === null ? (
+                  <>
+                    <span className="h-4 w-4 animate-spin rounded-full border-2 border-[#06090f]/30 border-t-[#06090f]" />
+                    <span>Đang xác thực...</span>
+                  </>
+                ) : (
+                  "Đăng nhập bằng email"
+                )}
               </button>
             </form>
 
-            <div className="mt-6 flex items-center gap-3">
-              <div className="h-px flex-1 bg-white/10" />
-              <span className="text-xs font-semibold uppercase tracking-[0.08em] text-white/36">Hoặc tiếp tục với</span>
-              <div className="h-px flex-1 bg-white/10" />
-            </div>
+            {socialConfigured ? (
+              <>
+                <div className="mt-6 flex items-center gap-3">
+                  <div className="h-px flex-1 bg-white/[0.09]" />
+                  <span className="text-[11px] font-bold uppercase tracking-[0.14em] text-text-secondary">
+                    Hoặc tiếp tục với
+                  </span>
+                  <div className="h-px flex-1 bg-white/[0.09]" />
+                </div>
 
-            <div className="mt-4 flex items-center justify-center gap-4">
-              <button
-                type="button"
-                onClick={handleGoogleLogin}
-                disabled={!GOOGLE_CLIENT_ID || state.loading || social.activeProvider !== null}
-                className="flex h-13 w-13 items-center justify-center rounded-full border border-white/10 bg-white shadow-[0_10px_24px_rgba(255,255,255,0.08)] transition hover:bg-[#f3f6fb] disabled:cursor-not-allowed disabled:opacity-55"
-                title="Đăng nhập với Google"
-                aria-label="Đăng nhập với Google"
-              >
-                {social.activeProvider === "GOOGLE" && state.loading ? (
-                  <span className="text-sm font-semibold text-slate-500">...</span>
-                ) : (
-                  <Image src="/google-mark.svg" alt="" width={28} height={28} className="h-7 w-7" />
-                )}
-              </button>
+                <div className="mt-4 flex items-center justify-center gap-4">
+                  {GOOGLE_CLIENT_ID ? (
+                    <button
+                      type="button"
+                      onClick={handleGoogleLogin}
+                      disabled={state.loading || social.activeProvider !== null}
+                      className="flex h-12 w-12 items-center justify-center rounded-full border border-white/15 bg-white transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-55"
+                      title="Đăng nhập với Google"
+                      aria-label="Đăng nhập với Google"
+                    >
+                      {social.activeProvider === "GOOGLE" && state.loading ? (
+                        <span className="h-4 w-4 animate-spin rounded-full border-2 border-slate-400 border-t-slate-800" />
+                      ) : (
+                        <Image src="/google-mark.svg" alt="" width={24} height={24} className="h-6 w-6" />
+                      )}
+                    </button>
+                  ) : null}
 
-              <button
-                type="button"
-                onClick={handleFacebookLogin}
-                disabled={!FACEBOOK_APP_ID || state.loading || social.activeProvider !== null}
-                className="flex h-13 w-13 items-center justify-center rounded-full border border-[#1877f2]/35 bg-[#1877f2] shadow-[0_10px_24px_rgba(24,119,242,0.28)] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-55"
-                title="Đăng nhập với Facebook"
-                aria-label="Đăng nhập với Facebook"
-              >
-                {social.activeProvider === "FACEBOOK" && state.loading ? (
-                  <span className="text-sm font-semibold text-white/80">...</span>
-                ) : (
-                  <Image src="/facebook-mark.svg" alt="" width={28} height={28} className="h-7 w-7" />
-                )}
-              </button>
-            </div>
-
-            {!socialConfigured ? (
-              <p className="mt-4 text-center text-xs leading-5 text-white/48">
-                Đăng nhập Google và Facebook cần cấu hình `NEXT_PUBLIC_GOOGLE_CLIENT_ID` và
-                `NEXT_PUBLIC_FACEBOOK_APP_ID` trong `citypulse-app/.env.local`.
-              </p>
+                  {FACEBOOK_APP_ID ? (
+                    <button
+                      type="button"
+                      onClick={handleFacebookLogin}
+                      disabled={state.loading || social.activeProvider !== null}
+                      className="flex h-12 w-12 items-center justify-center rounded-full border border-[#1877f2]/40 bg-[#1877f2] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-55"
+                      title="Đăng nhập với Facebook"
+                      aria-label="Đăng nhập với Facebook"
+                    >
+                      {social.activeProvider === "FACEBOOK" && state.loading ? (
+                        <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" />
+                      ) : (
+                        <Image src="/facebook-mark.svg" alt="" width={24} height={24} className="h-6 w-6" />
+                      )}
+                    </button>
+                  ) : null}
+                </div>
+              </>
             ) : null}
 
-            <p className="mt-6 text-sm leading-6 text-white/58">
-              Chưa có tài khoản?{" "}
-              <Link href="/register" className="font-semibold text-primary transition hover:text-primary/85">
+            <div className="mt-6 border-t border-white/[0.08] pt-5 text-center text-sm text-text-secondary">
+              Chưa có tài khoản CityPulse?{" "}
+              <Link href="/register" className="font-bold text-primary transition hover:underline">
                 Tạo tài khoản mới
               </Link>
-            </p>
+            </div>
           </div>
         </section>
       </div>
 
       {forgotOpen ? (
-        <div className="fixed inset-0 z-50 grid place-items-center bg-black/75 p-4 backdrop-blur-sm">
-          <div className="panel w-full max-w-md rounded-3xl p-6">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="forgot-password-title"
+          className="fixed inset-0 z-50 grid place-items-center bg-black/75 p-4 backdrop-blur-sm"
+        >
+          <div className="w-full max-w-md rounded-3xl border border-white/[0.1] bg-[#0d131d] p-6 shadow-2xl">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <h3 className="headline text-xl font-bold text-white">Khôi phục mật khẩu</h3>
-                <p className="mt-1 text-xs text-text-secondary">
+                <h3 id="forgot-password-title" className="text-xl font-bold text-white">
+                  Khôi phục mật khẩu
+                </h3>
+                <p className="mt-1 text-xs leading-5 text-text-secondary">
                   {forgotStep === "request"
-                    ? "Nhập email đã đăng ký để nhận mã đặt lại mật khẩu."
-                    : "Nhập mã đặt lại và mật khẩu mới của bạn."}
+                    ? "Nhập email đã đăng ký để yêu cầu mã đặt lại mật khẩu."
+                    : "Nhập mã đặt lại và mật khẩu mới cho tài khoản của bạn."}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setForgotOpen(false)}
-                className="rounded-lg border border-outline-variant/40 px-2.5 py-1 text-xs text-text-secondary hover:text-white"
+                className="rounded-lg border border-white/[0.1] bg-[#151e2c] px-2.5 py-1 text-xs font-semibold text-text-secondary hover:text-white"
               >
                 Đóng
               </button>
             </div>
 
             {forgotError ? (
-              <p className="mt-3 rounded-xl bg-[rgba(255,113,98,0.12)] px-3 py-2 text-xs text-tertiary">
+              <p className="mt-3 rounded-xl border border-rose-500/35 bg-rose-500/12 px-3 py-2 text-xs text-rose-200">
                 {forgotError}
               </p>
             ) : null}
             {forgotMessage ? (
-              <p className="mt-3 rounded-xl bg-[rgba(16,185,129,0.12)] px-3 py-2 text-xs text-success">
+              <p className="mt-3 rounded-xl border border-emerald-500/35 bg-emerald-500/12 px-3 py-2 text-xs text-emerald-200">
                 {forgotMessage}
               </p>
             ) : null}
@@ -559,7 +666,7 @@ export default function LoginPage() {
                   event.preventDefault();
                   void (async () => {
                     if (!forgotEmail.trim()) {
-                      setForgotError("Vui lòng nhập email.");
+                      setForgotError("Vui lòng nhập địa chỉ email.");
                       return;
                     }
                     try {
@@ -581,23 +688,23 @@ export default function LoginPage() {
               >
                 <input
                   type="email"
-                  className="w-full rounded-xl border border-outline-variant/40 bg-surface-high px-3 py-2.5 text-sm text-white"
+                  className="h-11 w-full rounded-xl border border-white/[0.1] bg-[#151e2c] px-3.5 text-sm text-white outline-none focus:border-primary/60"
                   placeholder="Email tài khoản"
                   value={forgotEmail}
                   onChange={(event) => setForgotEmail(event.target.value)}
                 />
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center justify-between gap-2 pt-1">
                   <button
                     type="button"
                     onClick={() => setForgotStep("reset")}
-                    className="text-xs text-primary hover:underline"
+                    className="text-xs font-semibold text-primary hover:underline"
                   >
                     Đã có mã khôi phục
                   </button>
                   <button
                     type="submit"
                     disabled={forgotLoading}
-                    className="rounded-xl bg-primary px-4 py-2 text-sm font-semibold text-[#04152d] disabled:opacity-60"
+                    className="rounded-xl bg-primary px-4 py-2 text-sm font-bold text-[#06090f] disabled:opacity-60"
                   >
                     {forgotLoading ? "Đang gửi..." : "Gửi mã khôi phục"}
                   </button>
@@ -620,7 +727,9 @@ export default function LoginPage() {
                         token: resetToken.trim(),
                         newPassword: resetNewPassword,
                       });
-                      setForgotMessage(response.message || "Đặt lại mật khẩu thành công. Bạn có thể đăng nhập ngay.");
+                      setForgotMessage(
+                        response.message || "Đặt lại mật khẩu thành công. Bạn có thể đăng nhập ngay.",
+                      );
                       setResetToken("");
                       setResetNewPassword("");
                     } catch (err) {
@@ -632,30 +741,30 @@ export default function LoginPage() {
                 }}
               >
                 <input
-                  className="w-full rounded-xl border border-outline-variant/40 bg-surface-high px-3 py-2.5 text-sm text-white"
+                  className="h-11 w-full rounded-xl border border-white/[0.1] bg-[#151e2c] px-3.5 text-sm text-white outline-none focus:border-primary/60"
                   placeholder="Mã đặt lại mật khẩu"
                   value={resetToken}
                   onChange={(event) => setResetToken(event.target.value)}
                 />
                 <input
                   type="password"
-                  className="w-full rounded-xl border border-outline-variant/40 bg-surface-high px-3 py-2.5 text-sm text-white"
+                  className="h-11 w-full rounded-xl border border-white/[0.1] bg-[#151e2c] px-3.5 text-sm text-white outline-none focus:border-primary/60"
                   placeholder="Mật khẩu mới (ít nhất 8 ký tự)"
                   value={resetNewPassword}
                   onChange={(event) => setResetNewPassword(event.target.value)}
                 />
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center justify-between gap-2 pt-1">
                   <button
                     type="button"
                     onClick={() => setForgotStep("request")}
-                    className="text-xs text-text-secondary hover:text-white"
+                    className="text-xs font-medium text-text-secondary hover:text-white"
                   >
                     Quay lại bước trước
                   </button>
                   <button
                     type="submit"
                     disabled={forgotLoading}
-                    className="rounded-xl bg-primary px-4 py-2 text-sm font-semibold text-[#04152d] disabled:opacity-60"
+                    className="rounded-xl bg-primary px-4 py-2 text-sm font-bold text-[#06090f] disabled:opacity-60"
                   >
                     {forgotLoading ? "Đang xử lý..." : "Đặt lại mật khẩu"}
                   </button>
@@ -666,5 +775,31 @@ export default function LoginPage() {
         </div>
       ) : null}
     </main>
+  );
+}
+
+function LoginPageFallback() {
+  return (
+    <main className="city-grid-bg flex min-h-screen items-center justify-center bg-[#06090f] px-4 py-12 text-slate-50">
+      <div className="w-full max-w-md rounded-3xl border border-white/[0.09] bg-[#0d131d] p-7 shadow-2xl">
+        <div className="flex items-center gap-3">
+          <span className="h-5 w-5 animate-spin rounded-full border-2 border-primary/30 border-t-primary" />
+          <p className="text-sm font-semibold text-white">Đang tải trang đăng nhập...</p>
+        </div>
+        <div className="mt-5 space-y-3">
+          <div className="h-10 w-full animate-pulse rounded-xl bg-[#151e2c]" />
+          <div className="h-10 w-full animate-pulse rounded-xl bg-[#151e2c]" />
+          <div className="h-12 w-full animate-pulse rounded-xl bg-[#151e2c]" />
+        </div>
+      </div>
+    </main>
+  );
+}
+
+export default function LoginPage() {
+  return (
+    <Suspense fallback={<LoginPageFallback />}>
+      <LoginPageContent />
+    </Suspense>
   );
 }

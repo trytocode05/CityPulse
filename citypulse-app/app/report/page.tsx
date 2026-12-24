@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AiBoundingBoxImage } from "@/components/ai-bounding-box-image";
+import { AuthGuard } from "@/components/auth-guard";
 import { StudentShell } from "@/components/student-shell";
 import {
   checkDuplicates,
@@ -185,7 +186,7 @@ function buildVietnameseAiSummary(detection: AiDetectionResponse): string {
   return `AI gợi ý sự cố "${formatCategoryLabel(detection.category)}", mức độ ${severityLabels[detection.severity]}, độ tin cậy ${Math.round(detection.confidence * 100)}%.`;
 }
 
-export default function ReportPage() {
+function ReportPageContent() {
   const [state, setState] = useState<ReportState>({
     title: "",
     description: "",
@@ -224,13 +225,13 @@ export default function ReportPage() {
   const [offlineQueue, setOfflineQueue] = useState<OfflineQueuedReport[]>([]);
   const [syncingQueue, setSyncingQueue] = useState(false);
   const [draftRestored, setDraftRestored] = useState(false);
+  const [createdIncidentId, setCreatedIncidentId] = useState<string | null>(null);
 
   const selectedCategoryLabel = useMemo(
     () => formatCategoryLabel(state.category),
     [state.category],
   );
 
-  // Restore draft & offline queue on mount + monitor online/offline
   useEffect(() => {
     setIsOnline(typeof navigator !== "undefined" ? navigator.onLine : true);
     setOfflineQueue(readOfflineQueue());
@@ -263,7 +264,6 @@ export default function ReportPage() {
     };
   }, []);
 
-  // Auto-save draft
   useEffect(() => {
     const hasContent =
       state.title.trim() || state.description.trim() || state.address.trim() || state.district.trim();
@@ -299,7 +299,6 @@ export default function ReportPage() {
     state.title,
   ]);
 
-  // Cleanup object URL
   useEffect(() => {
     return () => {
       if (state.imagePreviewUrl) {
@@ -340,7 +339,6 @@ export default function ReportPage() {
     };
   }, []);
 
-  // Nearby duplicate check whenever valid coordinates or category change
   useEffect(() => {
     if (!isOnline || state.latitude === 0 || state.longitude === 0) {
       setDuplicates([]);
@@ -486,7 +484,7 @@ export default function ReportPage() {
     const compressed = await compressImageFile(rawFile, { maxDimension: 1600, maxBytes: 1_500_000 });
     const previewUrl = URL.createObjectURL(compressed.file);
     const note = compressed.wasCompressed
-      ? `Đã tối ưu ảnh: ${formatBytes(rawFile.size)} → ${formatBytes(compressed.file.size)}`
+      ? `Đã tối ưu ảnh: ${formatBytes(rawFile.size)} -> ${formatBytes(compressed.file.size)}`
       : `Dung lượng ảnh: ${formatBytes(compressed.file.size)}`;
 
     setState((current) => ({
@@ -821,12 +819,15 @@ export default function ReportPage() {
       clearReportDraft();
       setDraftRestored(false);
       setDuplicates([]);
+      setCreatedIncidentId(incident.id);
       setState((current) => ({
         ...current,
         title: "",
         description: "",
         district: "",
         address: "",
+        latitude: 0,
+        longitude: 0,
         imageFile: null,
         imagePreviewUrl: null,
         imageSizeNote: null,
@@ -856,425 +857,529 @@ export default function ReportPage() {
   return (
     <StudentShell
       activeHref="/report"
-      title="Báo cáo sự cố"
-      subtitle="Chụp ảnh, để AI gợi ý phân loại, kiểm tra trùng lặp quanh bạn và gửi báo cáo đến hệ thống xử lý đô thị."
+      title="Báo cáo sự cố hiện trường"
+      subtitle="Chụp ảnh thực tế, để AI gợi ý phân loại, kiểm tra trùng lặp quanh bạn và gửi thông tin chính xác tới trung tâm điều phối."
+      actions={
+        <Link
+          href="/my-reports"
+          className="rounded-xl border border-white/[0.1] bg-[#151e2c] px-4 py-2 text-sm font-semibold text-slate-200 transition hover:border-primary/50 hover:text-white"
+        >
+          Xem báo cáo của tôi
+        </Link>
+      }
     >
-      {!isOnline ? (
-        <section className="rounded-2xl border border-secondary/45 bg-[rgba(254,203,0,0.12)] px-4 py-3 text-sm text-foreground">
-          Bạn đang ngoại tuyến. Bản nháp vẫn được lưu tự động và báo cáo gửi đi sẽ nằm trong hàng đợi để đồng bộ khi có mạng.
-        </section>
-      ) : null}
+      <div className="space-y-5">
+        {!isOnline ? (
+          <section className="rounded-2xl border border-amber-400/35 bg-amber-400/12 px-4 py-3 text-sm text-amber-100">
+            Bạn đang ngoại tuyến. Bản nháp vẫn được lưu tự động và báo cáo gửi đi sẽ nằm trong hàng đợi để đồng bộ khi có mạng.
+          </section>
+        ) : null}
 
-      {offlineQueue.length > 0 ? (
-        <section className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-primary/40 bg-[rgba(133,173,255,0.12)] px-4 py-3 text-sm">
-          <span>
-            Có <strong>{offlineQueue.length}</strong> báo cáo đang chờ đồng bộ trong hàng đợi ngoại tuyến.
-          </span>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => void handleSyncQueue()}
-              disabled={syncingQueue || !isOnline}
-              className="rounded-xl bg-primary px-3.5 py-1.5 text-xs font-semibold text-[#04152d] disabled:opacity-60"
-            >
-              {syncingQueue ? "Đang đồng bộ..." : "Đồng bộ ngay"}
-            </button>
-            <Link
-              href="/my-reports"
-              className="rounded-xl border border-outline-variant/40 px-3 py-1.5 text-xs font-semibold text-foreground"
-            >
-              Xem hàng đợi
-            </Link>
-          </div>
-        </section>
-      ) : null}
-
-      {draftRestored ? (
-        <section className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-outline-variant/35 bg-surface-high px-4 py-2.5 text-xs text-text-secondary">
-          <span>Đã tự động khôi phục bản nháp báo cáo trước đó của bạn.</span>
-          <button
-            type="button"
-            onClick={() => {
-              clearReportDraft();
-              setDraftRestored(false);
-              setState((current) => ({
-                ...current,
-                title: "",
-                description: "",
-                district: "",
-                address: "",
-                latitude: 0,
-                longitude: 0,
-              }));
-              setResolvedAddress(null);
-            }}
-            className="font-semibold text-primary hover:underline"
-          >
-            Xóa bản nháp
-          </button>
-        </section>
-      ) : null}
-
-      {state.error ? (
-        <section className="rounded-2xl border border-[rgba(255,113,98,0.35)] bg-[rgba(255,113,98,0.12)] px-4 py-3 text-sm text-foreground">
-          {state.error}
-        </section>
-      ) : null}
-      {state.success ? (
-        <section className="rounded-2xl border border-[rgba(16,185,129,0.35)] bg-[rgba(16,185,129,0.12)] px-4 py-3 text-sm text-foreground">
-          {state.success}
-        </section>
-      ) : null}
-
-      <section className="grid gap-5 lg:grid-cols-12">
-        <article className="panel rounded-3xl p-6 lg:col-span-7">
-          <h2 className="headline text-2xl font-bold">AI hỗ trợ nhận diện sự cố</h2>
-          <div className="mt-4 rounded-2xl border border-dashed border-outline-variant/55 bg-surface-high p-6">
-            <p className="headline text-xl text-foreground">Tải ảnh hiện trường</p>
-            <p className="mt-2 text-sm text-text-secondary">
-              Ảnh sẽ tự động nén tối ưu trên trình duyệt trước khi gửi cho YOLO nhận diện loại sự cố và khung đối tượng.
-            </p>
-            <div className="mt-5 grid gap-3 sm:grid-cols-[1fr_auto]">
-              <input
-                type="file"
-                accept="image/png,image/jpeg,image/webp"
-                className="w-full rounded-xl border border-outline-variant/40 bg-surface-card px-3 py-2 text-sm"
-                onChange={(event) => {
-                  void handleImageSelected(event.target.files?.[0] ?? null);
-                }}
-              />
+        {offlineQueue.length > 0 ? (
+          <section className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-primary/35 bg-primary/12 px-4 py-3 text-sm text-slate-100">
+            <span>
+              Có <strong>{offlineQueue.length}</strong> báo cáo đang chờ đồng bộ trong hàng đợi ngoại tuyến.
+            </span>
+            <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={() => {
-                  void handleDetectImage();
-                }}
-                disabled={state.aiLoading}
-                className="rounded-xl bg-white px-4 py-2 text-sm font-semibold text-black transition hover:bg-gray-100 disabled:cursor-not-allowed disabled:opacity-70"
+                onClick={() => void handleSyncQueue()}
+                disabled={syncingQueue || !isOnline}
+                className="rounded-xl bg-primary px-3.5 py-1.5 text-xs font-bold text-[#06090f] disabled:opacity-60"
               >
-                {state.aiLoading ? "Đang phân tích..." : "Phân tích AI"}
+                {syncingQueue ? "Đang đồng bộ..." : "Đồng bộ ngay"}
               </button>
+              <Link
+                href="/my-reports"
+                className="rounded-xl border border-white/[0.12] bg-[#151e2c] px-3 py-1.5 text-xs font-semibold text-white"
+              >
+                Xem hàng đợi
+              </Link>
             </div>
-            {state.imageFile ? (
-              <p className="mt-3 text-xs text-text-secondary">
-                Ảnh đã chọn: {state.imageFile.name} · {state.imageSizeNote}
-                {state.imageWidth && state.imageHeight ? ` · ${state.imageWidth}×${state.imageHeight}px` : ""}
-              </p>
-            ) : null}
-            {state.aiError ? (
-              <p className="mt-3 text-sm text-tertiary">{state.aiError}</p>
-            ) : null}
+          </section>
+        ) : null}
 
-            {state.imagePreviewUrl ? (
-              <div className="mt-4">
-                <AiBoundingBoxImage
-                  src={state.imagePreviewUrl}
-                  alt="Xem trước ảnh hiện trường"
-                  detections={state.aiDetection?.detections}
-                  imageWidth={state.imageWidth}
-                  imageHeight={state.imageHeight}
-                  modelVersion={state.aiDetection?.modelVersion}
-                  latencyMs={state.aiDetection?.inferenceMs}
-                  badgeLabel="Ảnh hiện trường"
-                />
-              </div>
-            ) : null}
+        {draftRestored ? (
+          <section className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/[0.09] bg-[#0d131d] px-4 py-3 text-xs text-text-secondary">
+            <span>Đã tự động khôi phục bản nháp báo cáo trước đó của bạn.</span>
+            <button
+              type="button"
+              onClick={() => {
+                clearReportDraft();
+                setDraftRestored(false);
+                setState((current) => ({
+                  ...current,
+                  title: "",
+                  description: "",
+                  district: "",
+                  address: "",
+                  latitude: 0,
+                  longitude: 0,
+                }));
+                setResolvedAddress(null);
+              }}
+              className="font-bold text-primary hover:underline"
+            >
+              Xóa bản nháp
+            </button>
+          </section>
+        ) : null}
 
-            {state.aiDetection ? (
-              <div className="mt-4 rounded-2xl border border-primary/30 bg-[rgba(133,173,255,0.12)] p-4">
-                <p className="text-sm font-semibold text-primary">
-                  {buildVietnameseAiSummary(state.aiDetection)}
-                </p>
-                <div className="mt-3 flex flex-wrap gap-2">
-                  <span className="rounded-full bg-surface-low px-3 py-1 text-xs uppercase tracking-[0.14em]">
-                    {formatCategoryLabel(state.aiDetection.category)}
-                  </span>
-                  <span className="rounded-full bg-surface-low px-3 py-1 text-xs uppercase tracking-[0.14em]">
-                    {severityLabels[state.aiDetection.severity]}
-                  </span>
-                  <span className="rounded-full bg-surface-low px-3 py-1 text-xs uppercase tracking-[0.14em]">
-                    Độ tin cậy {Math.round(state.aiDetection.confidence * 100)}%
-                  </span>
-                </div>
-              </div>
-            ) : null}
-            <div className="mt-4 inline-flex rounded-full bg-[rgba(133,173,255,0.18)] px-3 py-1 text-xs font-bold uppercase tracking-[0.16em] text-primary">
-              Nhóm sự cố đang chọn: {selectedCategoryLabel}
-            </div>
-          </div>
+        {state.error ? (
+          <section
+            role="alert"
+            className="rounded-2xl border border-rose-500/35 bg-rose-500/12 px-4 py-3 text-sm text-rose-200"
+          >
+            {state.error}
+          </section>
+        ) : null}
 
-          <div className="mt-6">
-            <p className="text-xs uppercase tracking-[0.16em] text-text-secondary">Loại sự cố</p>
-            <div className="mt-3 grid gap-2 sm:grid-cols-2">
-              {categories.map((item) => (
-                <button
-                  key={item}
-                  type="button"
-                  onClick={() =>
-                    setState((current) => ({
-                      ...current,
-                      category: item,
-                    }))
-                  }
-                  className={
-                    state.category === item
-                      ? "rounded-xl border border-primary/70 bg-[rgba(133,173,255,0.16)] px-3 py-2 text-left text-sm font-semibold text-primary"
-                      : "rounded-xl border border-outline-variant/40 bg-surface-high px-3 py-2 text-left text-sm transition hover:border-primary/70"
-                  }
+        {state.success ? (
+          <section className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-500/35 bg-emerald-500/12 px-4 py-3 text-sm text-emerald-100">
+            <span>{state.success}</span>
+            {createdIncidentId ? (
+              <div className="flex flex-wrap gap-2">
+                <Link
+                  href={`/incidents/${createdIncidentId}`}
+                  className="rounded-xl bg-emerald-400 px-3 py-1.5 text-xs font-bold text-[#061811]"
                 >
-                  {categoryLabels[item]}
-                </button>
-              ))}
-            </div>
-          </div>
-        </article>
-
-        <article className="panel rounded-3xl p-6 lg:col-span-5">
-          <h2 className="headline text-2xl font-bold">Thông tin báo cáo</h2>
-
-          {duplicateLoading ? (
-            <p className="mt-3 text-xs text-text-secondary">Đang kiểm tra sự cố trùng lặp trong bán kính 150 m...</p>
-          ) : null}
-
-          {duplicates.length > 0 ? (
-            <div className="mt-4 rounded-2xl border border-secondary/45 bg-[rgba(254,203,0,0.1)] p-4">
-              <p className="text-xs font-bold uppercase tracking-[0.16em] text-secondary">
-                Phát hiện {duplicates.length} sự cố tương tự gần vị trí này
-              </p>
-              <p className="mt-1 text-xs text-text-secondary">
-                Bạn có thể xác nhận sự cố đã tồn tại để tăng độ ưu tiên thay vì tạo báo cáo trùng.
-              </p>
-              <div className="mt-3 space-y-2.5">
-                {duplicates.slice(0, 3).map((dup) => (
-                  <div
-                    key={dup.id}
-                    className="rounded-xl border border-outline-variant/30 bg-surface-card p-3"
-                  >
-                    <p className="text-sm font-semibold text-foreground">{dup.title}</p>
-                    <p className="mt-1 text-xs text-text-secondary">
-                      {formatCategoryLabel(dup.category)} · {dup.address} · {dup.votes} lượt xác nhận
-                    </p>
-                    <div className="mt-2.5 flex flex-wrap gap-2">
-                      <button
-                        type="button"
-                        onClick={() => void handleConfirmExisting(dup)}
-                        disabled={confirmingDuplicateId === dup.id}
-                        className="rounded-lg bg-secondary px-3 py-1.5 text-xs font-semibold text-[#231900] transition hover:brightness-110 disabled:opacity-60"
-                      >
-                        {confirmingDuplicateId === dup.id
-                          ? "Đang xác nhận..."
-                          : "Xác nhận sự cố có sẵn"}
-                      </button>
-                      <Link
-                        href={`/incidents/${dup.id}`}
-                        className="rounded-lg border border-outline-variant/40 px-3 py-1.5 text-xs font-medium text-foreground hover:border-primary/60"
-                      >
-                        Xem chi tiết
-                      </Link>
-                    </div>
-                  </div>
-                ))}
+                  Xem chi tiết sự cố
+                </Link>
+                <Link
+                  href={`/?incident=${createdIncidentId}`}
+                  className="rounded-xl border border-white/15 bg-[#151e2c] px-3 py-1.5 text-xs font-semibold text-white"
+                >
+                  Mở trên bản đồ
+                </Link>
               </div>
-            </div>
-          ) : null}
+            ) : null}
+          </section>
+        ) : null}
 
-          <form className="mt-4 space-y-4" onSubmit={handleSubmit}>
-            <div>
-              <label className="text-sm text-text-secondary">Tiêu đề</label>
-              <input
-                className="mt-2 w-full rounded-xl border border-outline-variant/40 bg-surface-high px-3 py-2"
-                placeholder="Ví dụ: Ổ gà sâu trước cổng trường học"
-                value={state.title}
-                onChange={(event) =>
-                  setState((current) => ({
-                    ...current,
-                    title: event.target.value,
-                  }))
-                }
-              />
-            </div>
-            <div>
-              <label className="text-sm text-text-secondary">Mô tả chi tiết</label>
-              <textarea
-                rows={4}
-                className="mt-2 w-full rounded-xl border border-outline-variant/40 bg-surface-high px-3 py-2"
-                placeholder="Mô tả tình trạng, mức ảnh hưởng, thời điểm xảy ra..."
-                value={state.description}
-                onChange={(event) =>
-                  setState((current) => ({
-                    ...current,
-                    description: event.target.value,
-                  }))
-                }
-              />
-            </div>
-            <div>
-              <label className="text-sm text-text-secondary">Mức độ ưu tiên</label>
-              <div className="mt-2 grid grid-cols-2 gap-2">
-                {severities.map((level) => (
-                  <button
-                    key={level}
-                    type="button"
-                    onClick={() =>
-                      setState((current) => ({
-                        ...current,
-                        severity: level,
-                      }))
-                    }
-                    className={
-                      state.severity === level
-                        ? "rounded-xl border border-primary/70 bg-[rgba(133,173,255,0.16)] px-3 py-2 text-sm font-semibold text-primary"
-                        : "rounded-xl border border-outline-variant/40 bg-surface-high px-3 py-2 text-sm"
-                    }
-                  >
-                    {severityLabels[level]}
-                  </button>
-                ))}
+        <section className="grid gap-6 lg:grid-cols-12">
+          <article className="rounded-3xl border border-white/[0.09] bg-[#0d131d] p-5 shadow-xl sm:p-6 lg:col-span-7">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-xs font-bold uppercase tracking-[0.18em] text-primary">
+                  Bước 1 · Hình ảnh &amp; Phân loại
+                </p>
+                <h2 className="mt-1 text-xl font-bold text-white sm:text-2xl">
+                  AI hỗ trợ nhận diện sự cố
+                </h2>
               </div>
+              <span className="rounded-full border border-primary/25 bg-primary/12 px-3 py-1 text-xs font-bold text-primary">
+                {selectedCategoryLabel}
+              </span>
             </div>
-            <div>
-              <label className="text-sm text-text-secondary">Khu vực</label>
-              <input
-                className="mt-2 w-full rounded-xl border border-outline-variant/40 bg-surface-high px-3 py-2"
-                placeholder="Phường, quận, thành phố"
-                value={state.district}
-                onChange={(event) =>
-                  setState((current) => ({
-                    ...current,
-                    district: event.target.value,
-                  }))
-                }
-              />
-            </div>
-            <div>
-              <label className="text-sm text-text-secondary">Địa chỉ cụ thể</label>
-              <div className="relative mt-2">
+
+            <div className="mt-5 rounded-2xl border border-dashed border-white/[0.16] bg-[#151e2c]/70 p-5">
+              <p className="text-base font-bold text-white">Tải ảnh hiện trường</p>
+              <p className="mt-1.5 text-sm leading-6 text-text-secondary">
+                Ảnh được nén tối ưu trên trình duyệt trước khi gửi cho mô hình YOLO nhận diện loại sự cố và khung đối tượng.
+              </p>
+
+              <div className="mt-4 grid gap-3 sm:grid-cols-[1fr_auto]">
                 <input
-                  className="w-full rounded-xl border border-outline-variant/40 bg-surface-high px-3 py-2"
-                  placeholder="Nhập tên đường, địa điểm, mốc gần đó..."
-                  value={state.address}
-                  onFocus={() => setAddressSearchOpen(true)}
-                  onBlur={() => {
-                    window.setTimeout(() => setAddressSearchOpen(false), 120);
-                  }}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  aria-label="Chọn ảnh hiện trường"
+                  className="w-full rounded-xl border border-white/[0.1] bg-[#0a0f18] px-3 py-2.5 text-sm text-slate-200 file:mr-3 file:rounded-lg file:border-0 file:bg-primary/15 file:px-3 file:py-1.5 file:text-xs file:font-bold file:text-primary"
                   onChange={(event) => {
-                    const nextAddress = event.target.value;
-                    setState((current) => ({
-                      ...current,
-                      address: nextAddress,
-                      latitude: 0,
-                      longitude: 0,
-                    }));
-                    setResolvedAddress(null);
-                    setAddressSearchOpen(true);
+                    void handleImageSelected(event.target.files?.[0] ?? null);
                   }}
                 />
-                {addressSearchOpen &&
-                (addressSearchLoading || addressSuggestions.length > 0 || addressSearchError) ? (
-                  <div className="absolute left-0 right-0 top-[calc(100%+0.5rem)] z-20 overflow-hidden rounded-2xl border border-outline-variant/40 bg-[#111318] shadow-2xl">
-                    {addressSearchLoading ? (
-                      <div className="px-3 py-3 text-sm text-text-secondary">
-                        Đang tìm gợi ý địa chỉ...
-                      </div>
-                    ) : null}
-                    {!addressSearchLoading && addressSearchError ? (
-                      <div className="px-3 py-3 text-sm text-tertiary">{addressSearchError}</div>
-                    ) : null}
-                    {!addressSearchLoading &&
-                    !addressSearchError &&
-                    addressSuggestions.map((suggestion) => (
-                      <button
-                        key={suggestion.placeId}
-                        type="button"
-                        onMouseDown={(event) => {
-                          event.preventDefault();
-                          handleSelectAddressSuggestion(suggestion);
-                        }}
-                        className="block w-full border-b border-outline-variant/20 px-3 py-3 text-left transition hover:bg-white/5 last:border-b-0"
-                      >
-                        <div className="flex items-start justify-between gap-3">
-                          <p className="text-sm text-foreground">{suggestion.displayName}</p>
-                          {suggestion.distanceKm !== null ? (
-                            <span className="shrink-0 rounded-full bg-[rgba(133,173,255,0.14)] px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-primary">
-                              Gần bạn
-                            </span>
-                          ) : null}
-                        </div>
-                        <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-text-secondary">
-                          <span>{suggestion.district || "Gợi ý địa chỉ"}</span>
-                          {formatDistance(suggestion.distanceKm) ? (
-                            <span>{formatDistance(suggestion.distanceKm)}</span>
-                          ) : null}
-                        </div>
-                      </button>
-                    ))}
-                  </div>
-                ) : null}
-              </div>
-              <p className="mt-2 text-xs text-text-secondary">
-                Hãy nhập tên đường, phường, quận hoặc mốc để nhận gợi ý. Hệ thống sẽ tự ghép thêm khu vực bạn nhập và ngữ cảnh Việt Nam để tìm chính xác hơn.
-              </p>
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div className="col-span-2">
                 <button
                   type="button"
                   onClick={() => {
-                    void handleUseCurrentLocation();
+                    void handleDetectImage();
                   }}
-                  disabled={state.locating}
-                  className="w-full rounded-xl border border-primary/40 bg-[rgba(133,173,255,0.12)] px-4 py-3 text-sm font-semibold text-primary transition hover:border-primary/70 disabled:cursor-not-allowed disabled:opacity-70"
+                  disabled={state.aiLoading || !state.imageFile}
+                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-white px-4 py-2.5 text-sm font-bold text-[#06090f] transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-55"
                 >
-                  {state.locating ? "Đang lấy vị trí hiện tại..." : "Dùng vị trí hiện tại"}
+                  {state.aiLoading ? (
+                    <>
+                      <span className="h-4 w-4 animate-spin rounded-full border-2 border-slate-400 border-t-[#06090f]" />
+                      <span>Đang phân tích...</span>
+                    </>
+                  ) : (
+                    "Phân tích AI"
+                  )}
                 </button>
-                {state.locationError ? (
-                  <p className="mt-2 text-sm text-tertiary">{state.locationError}</p>
-                ) : null}
               </div>
-              <div>
-                <label className="text-sm text-text-secondary">Vĩ độ</label>
-                <input
-                  type="number"
-                  step="0.0000001"
-                  className="mt-2 w-full rounded-xl border border-outline-variant/40 bg-surface-high px-3 py-2"
-                  value={state.latitude}
-                  onChange={(event) =>
-                    setState((current) => ({
-                      ...current,
-                      latitude: Number(event.target.value),
-                    }))
-                  }
-                />
-              </div>
-              <div>
-                <label className="text-sm text-text-secondary">Kinh độ</label>
-                <input
-                  type="number"
-                  step="0.0000001"
-                  className="mt-2 w-full rounded-xl border border-outline-variant/40 bg-surface-high px-3 py-2"
-                  value={state.longitude}
-                  onChange={(event) =>
-                    setState((current) => ({
-                      ...current,
-                      longitude: Number(event.target.value),
-                    }))
-                  }
-                />
+
+              {state.imageFile ? (
+                <p className="mt-3 text-xs text-text-secondary">
+                  Ảnh đã chọn: <span className="font-semibold text-white">{state.imageFile.name}</span> ·{" "}
+                  {state.imageSizeNote}
+                  {state.imageWidth && state.imageHeight
+                    ? ` · ${state.imageWidth}x${state.imageHeight}px`
+                    : ""}
+                </p>
+              ) : null}
+
+              {state.aiError ? <p className="mt-3 text-sm text-rose-300">{state.aiError}</p> : null}
+
+              {state.imagePreviewUrl ? (
+                <div className="mt-4">
+                  <AiBoundingBoxImage
+                    src={state.imagePreviewUrl}
+                    alt="Xem trước ảnh hiện trường"
+                    detections={state.aiDetection?.detections}
+                    imageWidth={state.imageWidth}
+                    imageHeight={state.imageHeight}
+                    modelVersion={state.aiDetection?.modelVersion}
+                    latencyMs={state.aiDetection?.inferenceMs}
+                    badgeLabel="Ảnh hiện trường"
+                  />
+                </div>
+              ) : null}
+
+              {state.aiDetection ? (
+                <div className="mt-4 rounded-2xl border border-primary/30 bg-primary/10 p-4">
+                  <p className="text-sm font-semibold text-primary">
+                    {buildVietnameseAiSummary(state.aiDetection)}
+                  </p>
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    <span className="rounded-full border border-white/[0.08] bg-[#0d131d] px-3 py-1 text-xs font-semibold text-white">
+                      {formatCategoryLabel(state.aiDetection.category)}
+                    </span>
+                    <span className="rounded-full border border-white/[0.08] bg-[#0d131d] px-3 py-1 text-xs font-semibold text-white">
+                      Mức độ: {severityLabels[state.aiDetection.severity]}
+                    </span>
+                    <span className="rounded-full border border-white/[0.08] bg-[#0d131d] px-3 py-1 text-xs font-semibold text-primary">
+                      Độ tin cậy {Math.round(state.aiDetection.confidence * 100)}%
+                    </span>
+                  </div>
+                </div>
+              ) : null}
+            </div>
+
+            <div className="mt-6">
+              <p className="text-xs font-bold uppercase tracking-[0.16em] text-text-secondary">
+                Chọn nhóm sự cố
+              </p>
+              <div className="mt-3 grid gap-2.5 sm:grid-cols-2">
+                {categories.map((item) => {
+                  const active = state.category === item;
+                  return (
+                    <button
+                      key={item}
+                      type="button"
+                      onClick={() =>
+                        setState((current) => ({
+                          ...current,
+                          category: item,
+                        }))
+                      }
+                      className={
+                        active
+                          ? "rounded-xl border border-primary/60 bg-primary/15 px-3.5 py-2.5 text-left text-sm font-bold text-primary"
+                          : "rounded-xl border border-white/[0.08] bg-[#151e2c] px-3.5 py-2.5 text-left text-sm font-medium text-slate-200 transition hover:border-primary/45 hover:text-white"
+                      }
+                    >
+                      {categoryLabels[item]}
+                    </button>
+                  );
+                })}
               </div>
             </div>
-            <button
-              type="submit"
-              disabled={state.loading}
-              className="w-full rounded-xl bg-linear-to-r from-primary to-primary-dim px-4 py-3 font-semibold text-[#00183f]"
-            >
-              {state.loading
-                ? "Đang gửi báo cáo..."
-                : isOnline
-                  ? "Gửi báo cáo"
-                  : "Lưu vào hàng đợi ngoại tuyến"}
-            </button>
-          </form>
-        </article>
-      </section>
+          </article>
+
+          <article className="rounded-3xl border border-white/[0.09] bg-[#0d131d] p-5 shadow-xl sm:p-6 lg:col-span-5">
+            <div>
+              <p className="text-xs font-bold uppercase tracking-[0.18em] text-primary">
+                Bước 2 · Vị trí &amp; Chi tiết
+              </p>
+              <h2 className="mt-1 text-xl font-bold text-white sm:text-2xl">Thông tin báo cáo</h2>
+            </div>
+
+            {duplicateLoading ? (
+              <p className="mt-3 text-xs text-text-secondary">
+                Đang kiểm tra sự cố trùng lặp trong bán kính 150 m...
+              </p>
+            ) : null}
+
+            {duplicates.length > 0 ? (
+              <div className="mt-4 rounded-2xl border border-amber-400/35 bg-amber-400/10 p-4">
+                <p className="text-xs font-bold uppercase tracking-[0.16em] text-amber-300">
+                  Phát hiện {duplicates.length} sự cố tương tự gần vị trí này
+                </p>
+                <p className="mt-1 text-xs leading-5 text-text-secondary">
+                  Bạn có thể xác nhận sự cố đã tồn tại để tăng độ ưu tiên xử lý thay vì tạo báo cáo trùng.
+                </p>
+                <div className="mt-3 space-y-2.5">
+                  {duplicates.slice(0, 3).map((dup) => (
+                    <div
+                      key={dup.id}
+                      className="rounded-xl border border-white/[0.08] bg-[#151e2c] p-3"
+                    >
+                      <p className="text-sm font-semibold text-white">{dup.title}</p>
+                      <p className="mt-1 text-xs text-text-secondary">
+                        {formatCategoryLabel(dup.category)} · {dup.address} · {dup.votes} lượt xác nhận
+                      </p>
+                      <div className="mt-2.5 flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          onClick={() => void handleConfirmExisting(dup)}
+                          disabled={confirmingDuplicateId === dup.id}
+                          className="rounded-lg bg-amber-300 px-3 py-1.5 text-xs font-bold text-[#1f1600] transition hover:brightness-110 disabled:opacity-60"
+                        >
+                          {confirmingDuplicateId === dup.id
+                            ? "Đang xác nhận..."
+                            : "Xác nhận sự cố có sẵn"}
+                        </button>
+                        <Link
+                          href={`/incidents/${dup.id}`}
+                          className="rounded-lg border border-white/[0.12] bg-[#0d131d] px-3 py-1.5 text-xs font-semibold text-white hover:border-primary/50"
+                        >
+                          Xem chi tiết
+                        </Link>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+
+            <form className="mt-5 space-y-4" onSubmit={handleSubmit}>
+              <div>
+                <label htmlFor="report-title" className="block text-sm font-semibold text-slate-200">
+                  Tiêu đề sự cố
+                </label>
+                <input
+                  id="report-title"
+                  className="mt-2 h-11 w-full rounded-xl border border-white/[0.1] bg-[#151e2c] px-3.5 text-sm text-white outline-none transition placeholder:text-slate-500 focus:border-primary/70"
+                  placeholder="Ví dụ: Ổ gà sâu trước cổng trường học"
+                  value={state.title}
+                  onChange={(event) =>
+                    setState((current) => ({
+                      ...current,
+                      title: event.target.value,
+                    }))
+                  }
+                />
+              </div>
+
+              <div>
+                <label htmlFor="report-description" className="block text-sm font-semibold text-slate-200">
+                  Mô tả chi tiết
+                </label>
+                <textarea
+                  id="report-description"
+                  rows={4}
+                  className="mt-2 w-full rounded-xl border border-white/[0.1] bg-[#151e2c] px-3.5 py-2.5 text-sm text-white outline-none transition placeholder:text-slate-500 focus:border-primary/70"
+                  placeholder="Mô tả tình trạng, mức độ ảnh hưởng giao thông hoặc người dân..."
+                  value={state.description}
+                  onChange={(event) =>
+                    setState((current) => ({
+                      ...current,
+                      description: event.target.value,
+                    }))
+                  }
+                />
+              </div>
+
+              <div>
+                <span className="block text-sm font-semibold text-slate-200">Mức độ ưu tiên</span>
+                <div className="mt-2 grid grid-cols-2 gap-2">
+                  {severities.map((level) => {
+                    const active = state.severity === level;
+                    return (
+                      <button
+                        key={level}
+                        type="button"
+                        onClick={() =>
+                          setState((current) => ({
+                            ...current,
+                            severity: level,
+                          }))
+                        }
+                        className={
+                          active
+                            ? "rounded-xl border border-primary/60 bg-primary/15 px-3 py-2 text-sm font-bold text-primary"
+                            : "rounded-xl border border-white/[0.08] bg-[#151e2c] px-3 py-2 text-sm font-medium text-slate-200 hover:border-primary/40"
+                        }
+                      >
+                        {severityLabels[level]}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div>
+                <label htmlFor="report-district" className="block text-sm font-semibold text-slate-200">
+                  Khu vực (Quận / Huyện / Phường)
+                </label>
+                <input
+                  id="report-district"
+                  className="mt-2 h-11 w-full rounded-xl border border-white/[0.1] bg-[#151e2c] px-3.5 text-sm text-white outline-none transition placeholder:text-slate-500 focus:border-primary/70"
+                  placeholder="Ví dụ: Hoàn Kiếm, Hà Nội"
+                  value={state.district}
+                  onChange={(event) =>
+                    setState((current) => ({
+                      ...current,
+                      district: event.target.value,
+                    }))
+                  }
+                />
+              </div>
+
+              <div>
+                <label htmlFor="report-address" className="block text-sm font-semibold text-slate-200">
+                  Địa chỉ cụ thể
+                </label>
+                <div className="relative mt-2">
+                  <input
+                    id="report-address"
+                    className="h-11 w-full rounded-xl border border-white/[0.1] bg-[#151e2c] px-3.5 text-sm text-white outline-none transition placeholder:text-slate-500 focus:border-primary/70"
+                    placeholder="Nhập tên đường, địa điểm, mốc gần đó..."
+                    value={state.address}
+                    onFocus={() => setAddressSearchOpen(true)}
+                    onBlur={() => {
+                      window.setTimeout(() => setAddressSearchOpen(false), 120);
+                    }}
+                    onChange={(event) => {
+                      const nextAddress = event.target.value;
+                      setState((current) => ({
+                        ...current,
+                        address: nextAddress,
+                        latitude: 0,
+                        longitude: 0,
+                      }));
+                      setResolvedAddress(null);
+                      setAddressSearchOpen(true);
+                    }}
+                  />
+                  {addressSearchOpen &&
+                  (addressSearchLoading || addressSuggestions.length > 0 || addressSearchError) ? (
+                    <div className="absolute left-0 right-0 top-[calc(100%+0.5rem)] z-20 overflow-hidden rounded-2xl border border-white/[0.1] bg-[#0a0f18] shadow-2xl">
+                      {addressSearchLoading ? (
+                        <div className="px-3.5 py-3 text-sm text-text-secondary">
+                          Đang tìm gợi ý địa chỉ...
+                        </div>
+                      ) : null}
+                      {!addressSearchLoading && addressSearchError ? (
+                        <div className="px-3.5 py-3 text-sm text-rose-300">{addressSearchError}</div>
+                      ) : null}
+                      {!addressSearchLoading &&
+                      !addressSearchError &&
+                      addressSuggestions.map((suggestion) => (
+                        <button
+                          key={suggestion.placeId}
+                          type="button"
+                          onMouseDown={(event) => {
+                            event.preventDefault();
+                            handleSelectAddressSuggestion(suggestion);
+                          }}
+                          className="block w-full border-b border-white/[0.06] px-3.5 py-3 text-left transition hover:bg-[#151e2c] last:border-b-0"
+                        >
+                          <div className="flex items-start justify-between gap-3">
+                            <p className="text-sm text-white">{suggestion.displayName}</p>
+                            {suggestion.distanceKm !== null ? (
+                              <span className="shrink-0 rounded-full bg-primary/15 px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.12em] text-primary">
+                                Gần bạn
+                              </span>
+                            ) : null}
+                          </div>
+                          <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-text-secondary">
+                            <span>{suggestion.district || "Gợi ý địa chỉ"}</span>
+                            {formatDistance(suggestion.distanceKm) ? (
+                              <span>{formatDistance(suggestion.distanceKm)}</span>
+                            ) : null}
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
+                <p className="mt-2 text-xs leading-5 text-text-secondary">
+                  Chọn một gợi ý địa chỉ từ danh sách hoặc bấm &ldquo;Dùng vị trí hiện tại&rdquo; để khóa tọa độ chính xác.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div className="col-span-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void handleUseCurrentLocation();
+                    }}
+                    disabled={state.locating}
+                    className="w-full rounded-xl border border-primary/40 bg-primary/12 px-4 py-2.5 text-sm font-bold text-primary transition hover:border-primary/70 hover:bg-primary/20 disabled:cursor-not-allowed disabled:opacity-70"
+                  >
+                    {state.locating ? "Đang lấy vị trí GPS..." : "Dùng vị trí hiện tại"}
+                  </button>
+                  {state.locationError ? (
+                    <p className="mt-2 text-xs text-rose-300">{state.locationError}</p>
+                  ) : null}
+                </div>
+                <div>
+                  <label htmlFor="report-lat" className="block text-xs font-semibold text-text-secondary">
+                    Vĩ độ
+                  </label>
+                  <input
+                    id="report-lat"
+                    type="number"
+                    step="0.0000001"
+                    className="mt-1.5 h-10 w-full rounded-xl border border-white/[0.1] bg-[#151e2c] px-3 text-sm text-white outline-none focus:border-primary/60"
+                    value={state.latitude}
+                    onChange={(event) =>
+                      setState((current) => ({
+                        ...current,
+                        latitude: Number(event.target.value),
+                      }))
+                    }
+                  />
+                </div>
+                <div>
+                  <label htmlFor="report-lng" className="block text-xs font-semibold text-text-secondary">
+                    Kinh độ
+                  </label>
+                  <input
+                    id="report-lng"
+                    type="number"
+                    step="0.0000001"
+                    className="mt-1.5 h-10 w-full rounded-xl border border-white/[0.1] bg-[#151e2c] px-3 text-sm text-white outline-none focus:border-primary/60"
+                    value={state.longitude}
+                    onChange={(event) =>
+                      setState((current) => ({
+                        ...current,
+                        longitude: Number(event.target.value),
+                      }))
+                    }
+                  />
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                disabled={state.loading}
+                className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-primary px-4 text-sm font-bold text-[#06090f] shadow-[0_12px_28px_rgba(133,173,255,0.2)] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-65"
+              >
+                {state.loading ? (
+                  <>
+                    <span className="h-4 w-4 animate-spin rounded-full border-2 border-[#06090f]/30 border-t-[#06090f]" />
+                    <span>Đang gửi báo cáo...</span>
+                  </>
+                ) : isOnline ? (
+                  "Gửi báo cáo sự cố"
+                ) : (
+                  "Lưu vào hàng đợi ngoại tuyến"
+                )}
+              </button>
+            </form>
+          </article>
+        </section>
+      </div>
     </StudentShell>
+  );
+}
+
+export default function ReportPage() {
+  return (
+    <AuthGuard loadingLabel="Đang kiểm tra quyền gửi báo cáo sự cố...">
+      <ReportPageContent />
+    </AuthGuard>
   );
 }
