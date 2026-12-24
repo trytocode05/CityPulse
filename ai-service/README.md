@@ -1,18 +1,19 @@
 # CityPulse AI Detection Service
 
-FastAPI service for YOLO-based civic incident detection.
+FastAPI service for YOLO-based and deterministic mock civic incident detection.
 
-## Purpose
+## Endpoints
 
-This service receives an uploaded image and returns suggested CityPulse incident metadata:
+- `GET /health`: Returns `{ status, mode, modelVersion, confidenceThreshold }`.
+- `POST /detect`: Accepts multipart `file` or raw image bytes (`image/jpeg`, `image/jpg`, `image/png`, `image/webp`; max 16MB) and returns `category`, `severity`, `confidence`, `summary`, `detections` (with clamped `[x1, y1, x2, y2]` bounding boxes), `imageWidth`, `imageHeight`, `modelVersion`, `inferenceMs`, and `mockMode`.
+- `POST /detect/batch`: Accepts 1–5 multipart `files` and returns `{ results: [...] }`.
 
-- `category`: `pothole`, `flood`, `traffic`, `garbage`, `broken_infra`, `pollution`, or `other`
-- `severity`: `LOW`, `MEDIUM`, `HIGH`, or `CRITICAL`
-- object detections with confidence and bounding boxes
+Supported categories: `pothole`, `flood`, `traffic`, `garbage`, `broken_infra`, `pollution`, `other`.
+Supported severities: `LOW`, `MEDIUM`, `HIGH`, `CRITICAL`.
 
-The Java backend remains the main backend. It calls this service through `POST /detect`.
+The Java backend remains the main backend and calls this service through `POST /detect`.
 
-## Run
+## Run locally
 
 ```bash
 cd ai-service
@@ -20,6 +21,13 @@ python -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements.txt
 uvicorn app.main:app --host 0.0.0.0 --port 8090
+```
+
+## Run tests
+
+```bash
+cd ai-service
+.venv\Scripts\python.exe -m pytest
 ```
 
 Neu muon chay YOLO that o local:
@@ -36,7 +44,7 @@ AI_MOCK_MODE=false
 AI_CONFIDENCE_THRESHOLD=0.25
 ```
 
-If `YOLO_MODEL_PATH` is not provided or `AI_MOCK_MODE=true`, the service returns a deterministic fallback prediction so the frontend and Java backend can still be tested.
+If `YOLO_MODEL_PATH` is not provided or `AI_MOCK_MODE=true`, the service runs in deterministic mock mode using filename hints and image color/byte heuristics so the web frontend, mobile app, and Java backend work out of the box without GPU weights.
 
 ## Docker build nhanh cho dev
 

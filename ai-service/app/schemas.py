@@ -1,3 +1,5 @@
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
 
@@ -22,3 +24,19 @@ class DetectionResponse(BaseModel):
     confidence: float = Field(ge=0, le=1)
     summary: str
     detections: list[Detection]
+    imageWidth: int = Field(ge=1)
+    imageHeight: int = Field(ge=1)
+    modelVersion: str
+    inferenceMs: int = Field(ge=0)
+    mockMode: bool
+
+
+class HealthResponse(BaseModel):
+    status: str
+    mode: Literal["mock", "yolo"]
+    modelVersion: str
+    confidenceThreshold: float = Field(ge=0, le=1)
+
+
+class BatchDetectionResponse(BaseModel):
+    results: list[DetectionResponse]
